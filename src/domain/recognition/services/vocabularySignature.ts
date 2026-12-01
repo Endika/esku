@@ -1,10 +1,18 @@
+import { distance } from '@domain/landmarks/services/handShape';
+import { HAND_FEATURE_LENGTH, toFeatureVector } from '@domain/landmarks/services/normalizeHand';
 import { PosePoint } from '@domain/landmarks/value-objects/BodyLandmarks';
-import { HandPoint, type Landmark } from '@domain/landmarks/value-objects/Landmark';
-import type { LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
+import {
+  type HandLandmarks,
+  HandPoint,
+  type Landmark,
+  pointAt,
+} from '@domain/landmarks/value-objects/Landmark';
+import { handOn, type LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
 import type {
   SignatureBlock,
   SignatureProfile,
 } from '@domain/recognition/value-objects/RecognitionDiagnostics';
+import { sampleIndex } from './sampleIndex';
 
 /**
  * What the trained LSE vocabulary model reads.
@@ -26,10 +34,13 @@ import type {
  */
 export const VOCABULARY_FRAMES = 16;
 
-const HAND_FLOATS = 21 * 3 + 3 + 3;
+/** The 21 points, normalised; `toFeatureVector` appends the raw wrist after them. */
+const NORMALISED_FLOATS = HAND_FEATURE_LENGTH - 3;
+const HAND_FLOATS = NORMALISED_FLOATS + 3 + 3;
 const TORSO_FLOATS = 5;
 const FACE_FLOATS = 6;
-const FRAME_FLOATS = HAND_FLOATS * 2 + TORSO_FLOATS + FACE_FLOATS;
+const FACE_OFFSET = HAND_FLOATS * 2 + TORSO_FLOATS;
+const FRAME_FLOATS = FACE_OFFSET + FACE_FLOATS;
 export const VOCABULARY_SIGNATURE_LENGTH = VOCABULARY_FRAMES * FRAME_FLOATS;
 
 /** Where each part lives inside one frame's slice, for reading a built signature back. */
@@ -64,22 +75,18 @@ export function vocabularySignature(window: readonly LandmarkFrame[]): Float32Ar
   if (window.length === 0) return signature;
 
   for (let slot = 0; slot < VOCABULARY_FRAMES; slot += 1) {
-    const frame = window[sampleIndex(slot, window.length)];
-    if (!frame) continue;
+    const frame = window[sampleIndex(slot, VOCABULARY_FRAMES, window.length)]!;
+    const base = slot * FRAME_FLOATS;
 
-    const pose = frame.pose?.points ?? [];
-    const face = frame.face?.points ?? [];
-    const right = frame.hands.find((hand) => hand.handedness === 'right');
-    const left = frame.hands.find((hand) => hand.handedness === 'left');
-
-    let offset = slot * FRAME_FLOATS;
-    signature.set(handBlock(right?.points, 'right', pose), offset);
-    offset += HAND_FLOATS;
-    signature.set(handBlock(left?.points, 'left', pose), offset);
-    offset += HAND_FLOATS;
-    signature.set(torsoBlock(pose), offset);
-    offset += TORSO_FLOATS;
-    signature.set(expression(face), offset);
+    const body = frame.pose ? bodyFrame(frame.pose.points) : null;
+    if (body) {
+      const right = handOn(frame, 'right');
+      const left = handOn(frame, 'left');
+      if (right) signature.set(handBlock(right, body), base);
+      if (left) signature.set(handBlock(left, body), base + HAND_FLOATS);
+      signature.set(torsoBlock(body), base + HAND_FLOATS * 2);
+    }
+    if (frame.face) signature.set(expression(frame.face.points), base + FACE_OFFSET);
   }
 
   return signature;
@@ -123,18 +130,13 @@ export function profileSignature(signature: Float32Array): SignatureProfile {
   };
 }
 
-function sampleIndex(slot: number, length: number): number {
-  if (length === 1) return 0;
-  return Math.round((slot / (VOCABULARY_FRAMES - 1)) * (length - 1));
-}
-
 /**
  * Origin and scale taken from the torso, not the image.
  *
  * The whole point of using pose: a wrist at chin height must read the same whether the
  * signer is close to the camera or across the room.
  */
-function bodyFrame(pose: readonly Landmark[]): { centre: Landmark; width: number } | null {
+function bodyFrame(pose: readonly Landmark[]): BodyFrame | null {
   const left = pose[PosePoint.leftShoulder];
   const right = pose[PosePoint.rightShoulder];
   if (!left || !right) return null;
@@ -145,54 +147,40 @@ function bodyFrame(pose: readonly Landmark[]): { centre: Landmark; width: number
     z: (left.z + right.z) / 2,
   };
   const width = distance(left, right);
-  return { centre, width: Math.max(width, 1e-6) };
+  return { centre, width: Math.max(width, 1e-6), left, right, nose: pose[PosePoint.nose] };
 }
 
-function handBlock(
-  points: readonly Landmark[] | undefined,
-  side: 'left' | 'right',
-  pose: readonly Landmark[],
-): Float32Array {
+interface BodyFrame {
+  readonly centre: Landmark;
+  readonly width: number;
+  readonly left: Landmark;
+  readonly right: Landmark;
+  readonly nose: Landmark | undefined;
+}
+
+function handBlock(hand: HandLandmarks, body: BodyFrame): Float32Array {
   const out = new Float32Array(HAND_FLOATS);
-  const body = bodyFrame(pose);
-  const wrist = points?.[HandPoint.wrist];
-  if (!points || !wrist || !body) return out;
+  const wrist = pointAt(hand, HandPoint.wrist);
 
-  const indexMcp = points[HandPoint.indexMcp];
-  const pinkyMcp = points[HandPoint.pinkyMcp];
-  if (!indexMcp || !pinkyMcp) return out;
-
-  const palm = Math.max(distance(indexMcp, pinkyMcp), 1e-6);
-  const mirror = side === 'left' ? -1 : 1;
-
-  points.forEach((point, i) => {
-    out[i * 3] = ((point.x - wrist.x) / palm) * mirror;
-    out[i * 3 + 1] = (point.y - wrist.y) / palm;
-    out[i * 3 + 2] = (point.z - wrist.z) / palm;
-  });
-
-  out[63] = (wrist.x - body.centre.x) / body.width;
-  out[64] = (wrist.y - body.centre.y) / body.width;
-  out[65] = (wrist.z - body.centre.z) / body.width;
-  out[66] = wrist.x;
-  out[67] = wrist.y;
-  out[68] = wrist.z;
+  out.set(toFeatureVector(hand).subarray(0, NORMALISED_FLOATS));
+  out[NORMALISED_FLOATS] = (wrist.x - body.centre.x) / body.width;
+  out[NORMALISED_FLOATS + 1] = (wrist.y - body.centre.y) / body.width;
+  out[NORMALISED_FLOATS + 2] = (wrist.z - body.centre.z) / body.width;
+  out[NORMALISED_FLOATS + 3] = wrist.x;
+  out[NORMALISED_FLOATS + 4] = wrist.y;
+  out[NORMALISED_FLOATS + 5] = wrist.z;
   return out;
 }
 
-function torsoBlock(pose: readonly Landmark[]): Float32Array {
+function torsoBlock({ left, right, nose, centre, width }: BodyFrame): Float32Array {
   const out = new Float32Array(TORSO_FLOATS);
-  const body = bodyFrame(pose);
-  const left = pose[PosePoint.leftShoulder];
-  const right = pose[PosePoint.rightShoulder];
-  const nose = pose[PosePoint.nose];
-  if (!body || !left || !right || !nose) return out;
+  if (!nose) return out;
 
   out[0] = Math.atan2(left.y - right.y, left.x - right.x);
-  out[1] = (left.z - right.z) / body.width;
-  out[2] = (nose.x - body.centre.x) / body.width;
-  out[3] = (nose.y - body.centre.y) / body.width;
-  out[4] = (nose.z - body.centre.z) / body.width;
+  out[1] = (left.z - right.z) / width;
+  out[2] = (nose.x - centre.x) / width;
+  out[3] = (nose.y - centre.y) / width;
+  out[4] = (nose.z - centre.z) / width;
   return out;
 }
 
@@ -224,11 +212,4 @@ function expression(face: readonly Landmark[]): Float32Array {
   out[4] = gap(FACE.lipUpper, FACE.lipLower);
   out[5] = gap(FACE.mouthLeft, FACE.mouthRight);
   return out;
-}
-
-function distance(a: Landmark, b: Landmark): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  const dz = a.z - b.z;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }

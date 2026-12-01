@@ -82,6 +82,7 @@ export interface HandLandmarks {
 
 export class InvalidHandLandmarksError extends Error {
   constructor(count: number) {
+    // Stryker disable next-line StringLiteral: message wording is not contract; the noise ignorer skips `super(...)`
     super(`A hand needs exactly ${HAND_LANDMARK_COUNT} landmarks, got ${count}`);
     this.name = 'InvalidHandLandmarksError';
   }

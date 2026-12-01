@@ -1,5 +1,5 @@
 import { distance, palmWidth } from '@domain/landmarks/services/handShape';
-import { HandPoint, pointAt } from '@domain/landmarks/value-objects/Landmark';
+import { type HandLandmarks, HandPoint, pointAt } from '@domain/landmarks/value-objects/Landmark';
 import { dominantHand, type LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
 
 export interface SegmenterOptions {
@@ -160,8 +160,10 @@ export class SignSegmenter {
     const hand = dominantHand(frame);
     if (!hand) return this.handleHandLost();
 
-    const sinceLastMs = this.gapBefore(frame);
-    const rate = this.motionRateSince(frame, sinceLastMs);
+    const previous = this.window.at(-1);
+    const sinceLastMs = previous ? frame.timestampMs - previous.timestampMs : 0;
+    const rate =
+      previous && sinceLastMs > 0 ? motionRate(hand, dominantHand(previous)!, sinceLastMs) : 0;
     this.window.push(frame);
 
     if (rate > this.options.motionRate) {
@@ -171,6 +173,7 @@ export class SignSegmenter {
 
     if (!this.active) {
       // Still idle: keep only a short tail so the next sign's start is not truncated.
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: only a negative minMs empties the window
       while (this.window.length > 1 && this.span() > this.options.minMs) this.window.shift();
       return null;
     }
@@ -178,9 +181,7 @@ export class SignSegmenter {
     if (this.span() >= this.options.maxMs) return this.close();
 
     const decelerating =
-      this.span() >= this.options.minSignMs &&
-      this.peakRate > 0 &&
-      rate < this.peakRate * this.options.decelerationDrop;
+      this.span() >= this.options.minSignMs && rate < this.peakRate * this.options.decelerationDrop;
 
     if (!decelerating) {
       this.slowMs = 0;
@@ -227,44 +228,30 @@ export class SignSegmenter {
   private span(): number {
     return spanOf(this.window);
   }
+}
 
-  /** Time since the previous buffered frame, from the frames themselves. */
-  private gapBefore(frame: LandmarkFrame): number {
-    const previous = this.window.at(-1);
-    return previous ? frame.timestampMs - previous.timestampMs : 0;
-  }
-
-  /**
-   * Mean fingertip speed since the previous frame, in palm widths per second.
-   *
-   * Palm widths so that moving the phone closer does not read as faster signing; per second
-   * so that a slow phone does not read as faster signing either.
-   */
-  private motionRateSince(frame: LandmarkFrame, sinceLastMs: number): number {
-    const previous = this.window.at(-1);
-    if (!previous || sinceLastMs <= 0) return 0;
-
-    const current = dominantHand(frame);
-    const before = dominantHand(previous);
-    if (!current || !before) return 0;
-
-    const tips = [
-      HandPoint.thumbTip,
-      HandPoint.indexTip,
-      HandPoint.middleTip,
-      HandPoint.ringTip,
-      HandPoint.pinkyTip,
-    ];
-    const scale = palmWidth(current);
-    const total = tips.reduce(
-      (sum, tip) => sum + distance(pointAt(current, tip), pointAt(before, tip)),
-      0,
-    );
-    return total / tips.length / scale / (sinceLastMs / 1000);
-  }
+/**
+ * Mean fingertip speed between two frames, in palm widths per second.
+ *
+ * Palm widths so that moving the phone closer does not read as faster signing; per second
+ * so that a slow phone does not read as faster signing either.
+ */
+function motionRate(current: HandLandmarks, before: HandLandmarks, sinceLastMs: number): number {
+  const tips = [
+    HandPoint.thumbTip,
+    HandPoint.indexTip,
+    HandPoint.middleTip,
+    HandPoint.ringTip,
+    HandPoint.pinkyTip,
+  ];
+  const scale = palmWidth(current);
+  const total = tips.reduce(
+    (sum, tip) => sum + distance(pointAt(current, tip), pointAt(before, tip)),
+    0,
+  );
+  return total / tips.length / scale / (sinceLastMs / 1000);
 }
 
 function spanOf(frames: readonly LandmarkFrame[]): number {
-  if (frames.length < 2) return 0;
   return frames.at(-1)!.timestampMs - frames[0]!.timestampMs;
 }

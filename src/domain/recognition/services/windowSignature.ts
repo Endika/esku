@@ -1,5 +1,6 @@
 import { HAND_FEATURE_LENGTH, toFeatureVector } from '@domain/landmarks/services/normalizeHand';
-import type { LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
+import { handOn, type LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
+import { sampleIndex } from './sampleIndex';
 
 /** Frames every signature is resampled to, whatever the sign's real duration. */
 export const SIGNATURE_FRAMES = 8;
@@ -28,11 +29,10 @@ export function windowSignature(window: readonly LandmarkFrame[]): Float32Array 
   if (window.length === 0) return signature;
 
   for (let slot = 0; slot < SIGNATURE_FRAMES; slot += 1) {
-    const frame = window[sampleIndex(slot, window.length)];
-    if (!frame) continue;
+    const frame = window[sampleIndex(slot, SIGNATURE_FRAMES, window.length)]!;
 
-    const right = frame.hands.find((hand) => hand.handedness === 'right');
-    const left = frame.hands.find((hand) => hand.handedness === 'left');
+    const right = handOn(frame, 'right');
+    const left = handOn(frame, 'left');
     const base = slot * FRAME_FLOATS;
 
     if (right) signature.set(toFeatureVector(right), base);
@@ -40,12 +40,6 @@ export function windowSignature(window: readonly LandmarkFrame[]): Float32Array 
   }
 
   return signature;
-}
-
-/** Evenly spaced picks across the window, always including its first and last frame. */
-function sampleIndex(slot: number, length: number): number {
-  if (length === 1) return 0;
-  return Math.round((slot / (SIGNATURE_FRAMES - 1)) * (length - 1));
 }
 
 /**
@@ -69,22 +63,22 @@ const DISTANCE_SCALE = 0.18;
  * remains is shape, and shape differences show up as real displacement per coordinate.
  */
 export function similarity(a: Float32Array, b: Float32Array): number {
-  if (a.length !== b.length || a.length === 0) return 0;
+  if (a.length !== b.length) return 0;
 
   let sum = 0;
   let energyA = 0;
   let energyB = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
+  a.forEach((x, i) => {
+    const y = b[i]!;
     const delta = x - y;
     sum += delta * delta;
     energyA += x * x;
     energyB += y * y;
-  }
+  });
 
   // Two signatures with nothing tracked are at distance zero from each other, which would
   // otherwise score a perfect match — "I saw no hand" agreeing with "I saw no hand".
+  // Stryker disable next-line EqualityOperator: only an exact tie at 1e-9 tells < from <=
   if (energyA < 1e-9 || energyB < 1e-9) return 0;
 
   const distance = Math.sqrt(sum / a.length);

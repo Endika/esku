@@ -67,14 +67,11 @@ function curlOf(mcp: Landmark, pip: Landmark, tip: Landmark): number {
   const a = subtract(mcp, pip);
   const b = subtract(tip, pip);
   const magnitudes = magnitude(a) * magnitude(b);
+  // Stryker disable next-line EqualityOperator: only an exact tie at 1e-9 tells < from <=
   if (magnitudes < 1e-9) return 0;
   const cosine = clamp(dot(a, b) / magnitudes, -1, 1);
   const angle = Math.acos(cosine);
   return clamp(1 - angle / Math.PI, 0, 1);
-}
-
-export function isExtended(shape: HandShape, finger: number): boolean {
-  return (shape.curl[finger] ?? 1) < 0.35;
 }
 
 function subtract(a: Landmark, b: Landmark): Landmark {

@@ -1,5 +1,5 @@
 import type { FaceLandmarks, PoseLandmarks } from './BodyLandmarks';
-import type { HandLandmarks } from './Landmark';
+import type { Handedness, HandLandmarks } from './Landmark';
 
 /**
  * One instant of tracking: whatever was visible, plus when it was seen.
@@ -14,8 +14,8 @@ export interface LandmarkFrame {
   readonly face?: FaceLandmarks | undefined;
 }
 
-export function isEmpty(frame: LandmarkFrame): boolean {
-  return frame.hands.length === 0;
+export function handOn(frame: LandmarkFrame, side: Handedness): HandLandmarks | undefined {
+  return frame.hands.find((hand) => hand.handedness === side);
 }
 
 /**
@@ -30,15 +30,7 @@ export function dominantHand(frame: LandmarkFrame): HandLandmarks | null {
 }
 
 function spread(hand: { readonly points: readonly { x: number; y: number }[] }): number {
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const p of hand.points) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
-  return (maxX - minX) * (maxY - minY);
+  const xs = hand.points.map((p) => p.x);
+  const ys = hand.points.map((p) => p.y);
+  return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
 }

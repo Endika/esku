@@ -21,6 +21,11 @@ describe('CandidateStabilizer', () => {
     expect(stabilizer.accept(candidate('DOLOR', 0.5))).toBeNull();
   });
 
+  it('accepts a candidate sitting exactly on the confidence floor', () => {
+    const stabilizer = new CandidateStabilizer(1, 0.6);
+    expect(stabilizer.accept(candidate('DOLOR', 0.6))).not.toBeNull();
+  });
+
   it('resets the streak when the prediction flickers to another sign', () => {
     const stabilizer = new CandidateStabilizer(3, 0.6);
     stabilizer.accept(candidate('DOLOR', 0.9));
