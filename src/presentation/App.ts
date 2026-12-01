@@ -20,13 +20,12 @@ import {
   startFailureMessage,
   untrackedParts,
 } from '@presentation/engineNotices';
+import { nextThemePreference, type ThemePreference } from '@presentation/theme';
 import {
   applyThemePreference,
   followSystemTheme,
-  nextThemePreference,
   readThemePreference,
-  type ThemePreference,
-} from '@presentation/theme';
+} from '@presentation/themeAttribute';
 
 declare const __APP_VERSION__: string;
 
