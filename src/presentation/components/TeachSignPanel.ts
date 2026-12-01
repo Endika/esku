@@ -1,6 +1,18 @@
 import type { LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
 import type { CustomSign } from '@domain/recognition/entities/CustomSign';
 import { MIN_PROTOTYPES_PER_SIGN } from '@domain/recognition/entities/CustomSign';
+import { escapeHtml } from '@presentation/utils/escapeHtml';
+import {
+  canSave,
+  deletedMessage,
+  interruptedMessage,
+  isCaptureCancelled,
+  isNotReloaded,
+  RECORDING_PROMPT,
+  savedMessage,
+  saveRejection,
+  takeDots,
+} from '@presentation/utils/teachSignMessages';
 
 /**
  * The sign was saved or deleted, but the live recogniser still holds the old set until the app
@@ -13,8 +25,6 @@ export class TaughtSignsNotReloadedError extends Error {
     this.name = 'TaughtSignsNotReloadedError';
   }
 }
-
-const RECORDING_PROMPT = 'Haz el signo ahora. Para al terminar y se guarda solo.';
 
 export interface TeachSignPanelPorts {
   /**
@@ -128,9 +138,9 @@ export class TeachSignPanel {
       this.takes.push(window);
       this.say(`Toma ${this.takes.length} guardada.`);
     } catch (error) {
-      if (error instanceof Error && error.name === 'CaptureCancelledError') {
-        // Discarding says so itself; stopping the camera would leave the prompt standing.
-        if (this.status.textContent === RECORDING_PROMPT) this.say('Toma interrumpida.');
+      if (isCaptureCancelled(error)) {
+        const interrupted = interruptedMessage(this.status.textContent);
+        if (interrupted) this.say(interrupted);
       } else {
         this.say('No se pudo grabar la toma.');
         console.error(error);
@@ -143,14 +153,13 @@ export class TeachSignPanel {
   }
 
   private renderTakes(): void {
-    const total = Math.max(MIN_PROTOTYPES_PER_SIGN, this.takes.length);
-    const dots = Array.from({ length: total }, (_, i) =>
-      i < this.takes.length
-        ? '<span class="take take--done"></span>'
-        : '<span class="take"></span>',
-    ).join('');
+    const dots = takeDots(this.takes.length)
+      .map((done) =>
+        done ? '<span class="take take--done"></span>' : '<span class="take"></span>',
+      )
+      .join('');
     this.root.querySelector<HTMLElement>('#takes')!.innerHTML = dots;
-    this.button('save').disabled = this.takes.length < MIN_PROTOTYPES_PER_SIGN;
+    this.button('save').disabled = !canSave(this.takes.length);
   }
 
   private async save(): Promise<void> {
@@ -162,8 +171,7 @@ export class TeachSignPanel {
         reloaded = false;
         console.error(error);
       } else {
-        // The domain errors carry the reason; showing it beats a generic failure.
-        const reason = error instanceof Error ? reasonFor(error) : null;
+        const reason = error instanceof Error ? saveRejection(error) : null;
         this.say(reason ?? 'No se pudo guardar.');
         if (reason === null) console.error(error);
         return;
@@ -173,9 +181,7 @@ export class TeachSignPanel {
     this.input.value = '';
     this.renderTakes();
     const listed = await this.refreshList();
-    if (!reloaded) this.say('Signo guardado, pero no se reconocerá hasta recargar la app.');
-    else if (!listed) this.say('Signo guardado, pero no se pudo actualizar la lista.');
-    else this.say('Signo guardado. Ya lo reconoce.');
+    this.say(savedMessage({ reloaded, listed }));
   }
 
   /** Never throws: a list that fails to load says so in place and reports `false`. */
@@ -220,38 +226,9 @@ export class TeachSignPanel {
           reloaded = false;
         }
         const listed = await this.refreshList();
-        if (!reloaded)
-          this.say('Signo borrado, pero se seguirá reconociendo hasta recargar la app.');
-        else if (!listed) this.say('Signo borrado, pero no se pudo actualizar la lista.');
-        else this.say('Signo borrado.');
+        this.say(deletedMessage({ reloaded, listed }));
       });
     });
     return true;
   }
-}
-
-function isNotReloaded(error: unknown): boolean {
-  return error instanceof Error && error.name === 'TaughtSignsNotReloadedError';
-}
-
-function reasonFor(error: Error): string | null {
-  switch (error.name) {
-    case 'EmptySignTextError':
-      return 'Escribe la palabra que debe aparecer.';
-    case 'NotEnoughExamplesError':
-      return `Hacen falta ${MIN_PROTOTYPES_PER_SIGN} tomas en las que se vea la mano.`;
-    case 'DuplicateSignTextError':
-      return 'Ya le has enseñado un signo con esa palabra.';
-    default:
-      return null;
-  }
-}
-
-/** The word is user input rendered into innerHTML, so it must not be able to carry markup. */
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

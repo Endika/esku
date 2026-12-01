@@ -3,6 +3,7 @@ import { ModelFileError } from '@infrastructure/recognition/modelFiles';
 import { SignatureLayoutMismatchError } from '@infrastructure/recognition/VocabularySignClassifier';
 import {
   missingTrackersNotice,
+  RECOGNITION_FAILING_NOTICE,
   startFailureMessage,
   untrackedParts,
 } from '@presentation/engineNotices';
@@ -39,5 +40,20 @@ describe('engine notices', () => {
     expect(drifted).toBe(broken);
     expect(camera).toMatch(/cámara/);
     expect(new Set([broken, camera, other]).size).toBe(3);
+    expect(broken).toMatch(/^El modelo de signos .*Recarga la página/);
+    expect(other).toMatch(/\S/);
+  });
+
+  it('tells how to recover from every notice that asks for it', () => {
+    for (const available of [
+      { pose: false, face: true },
+      { pose: true, face: false },
+      { pose: false, face: false },
+    ]) {
+      expect(missingTrackersNotice(available)).toMatch(/Recarga para reintentarlo\.$/);
+    }
+    expect(RECOGNITION_FAILING_NOTICE).toMatch(
+      /^Algo falla .* si no se arregla, recarga la página\.$/,
+    );
   });
 });

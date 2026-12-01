@@ -1,55 +1,38 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-let systemIsLight = false;
-vi.stubGlobal('matchMedia', () => ({
-  get matches() {
-    return systemIsLight;
-  },
-  addEventListener: () => {},
-}));
-
-const { applyThemePreference, nextThemePreference, readThemePreference } = await import(
-  '@presentation/theme'
-);
+import {
+  chromeColor,
+  nextThemePreference,
+  preferenceFromStored,
+  resolveTheme,
+} from '@presentation/theme';
+import { describe, expect, it } from 'vitest';
 
 describe('theme', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    systemIsLight = false;
-    document.head.innerHTML = `
-      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />`;
-  });
-
   it('cycles system, light, dark and back to system', () => {
     expect(nextThemePreference('system')).toBe('light');
     expect(nextThemePreference('light')).toBe('dark');
     expect(nextThemePreference('dark')).toBe('system');
   });
 
-  it('follows the system until one is pinned', () => {
-    systemIsLight = true;
-    expect(readThemePreference()).toBe('system');
-    applyThemePreference('system');
-    expect(document.documentElement.dataset.theme).toBe('light');
+  it('trusts only a stored light or dark', () => {
+    expect(preferenceFromStored('light')).toBe('light');
+    expect(preferenceFromStored('dark')).toBe('dark');
+    expect(preferenceFromStored('system')).toBe('system');
+    expect(preferenceFromStored('sepia')).toBe('system');
+    expect(preferenceFromStored(null)).toBe('system');
   });
 
-  it('remembers a pinned scheme and paints the browser chrome with it', () => {
-    systemIsLight = true;
-    applyThemePreference('dark');
-
-    expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(readThemePreference()).toBe('dark');
-    const chrome = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
-    expect(chrome.map((meta) => meta.content)).toEqual(['#000000', '#000000']);
+  it('follows the system only until one is pinned', () => {
+    expect(resolveTheme('system', true)).toBe('light');
+    expect(resolveTheme('system', false)).toBe('dark');
+    expect(resolveTheme('dark', true)).toBe('dark');
+    expect(resolveTheme('light', false)).toBe('light');
   });
 
-  it('forgets the pin on going back to the system', () => {
-    applyThemePreference('light');
-    applyThemePreference('system');
-
-    expect(readThemePreference()).toBe('system');
-    const chrome = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
-    expect(chrome.map((meta) => meta.content)).toEqual(['#ffffff', '#000000']);
+  it('paints each meta tag with its own scheme while following the system, and the pin otherwise', () => {
+    expect(chromeColor('system', 'dark', '(prefers-color-scheme: light)')).toBe('#ffffff');
+    expect(chromeColor('system', 'light', '(prefers-color-scheme: dark)')).toBe('#000000');
+    expect(chromeColor('system', 'light', null)).toBe('#000000');
+    expect(chromeColor('dark', 'dark', '(prefers-color-scheme: light)')).toBe('#000000');
+    expect(chromeColor('light', 'light', '(prefers-color-scheme: dark)')).toBe('#ffffff');
   });
 });

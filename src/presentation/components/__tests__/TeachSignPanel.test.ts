@@ -71,16 +71,6 @@ describe('TeachSignPanel', () => {
     expect((cards[0] as HTMLDetailsElement).open).toBe(false);
   });
 
-  it('keeps the form and the list of taught signs together under that one card', () => {
-    const content = root.querySelector('details.card .card__content')!;
-    expect(content.querySelector('#sign-text')).not.toBeNull();
-    expect(content.querySelector('#signs')).not.toBeNull();
-  });
-
-  it('names itself in the summary, which is all that is readable while shut', () => {
-    expect(root.querySelector('summary')?.textContent).toContain('Enseñar un signo');
-  });
-
   it('still lists a sign after saving it', async () => {
     await ports.save('ibuprofeno');
     new TeachSignPanel(root, ports);

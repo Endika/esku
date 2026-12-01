@@ -1,9 +1,9 @@
-import { formatBytes } from '@infrastructure/storage/EngineCacheStorage';
 import { downloadFailureMessage } from '@presentation/engineNotices';
+import { type StorageReport, storageFigure } from '@presentation/utils/storageFigure';
 
 export interface StoragePanelPorts {
   isSupported(): boolean;
-  report(): Promise<{ cachedBytes: number; entries: number; hasRuntime: boolean }>;
+  report(): Promise<StorageReport>;
   clear(): Promise<boolean>;
   /** Fetches the engine now, so the first real use is not the first download. */
   preload(onProgress: (done: number, total: number) => void): Promise<void>;
@@ -122,7 +122,7 @@ export class StoragePanel {
       return;
     }
 
-    let report: Awaited<ReturnType<StoragePanelPorts['report']>>;
+    let report: StorageReport;
     try {
       report = await this.ports.report();
     } catch (error) {
@@ -130,18 +130,9 @@ export class StoragePanel {
       console.error(error);
       return;
     }
-    const { cachedBytes, entries, hasRuntime } = report;
 
-    if (entries === 0) {
-      figure.textContent = 'Nada guardado todavía';
-      return;
-    }
-
-    figure.textContent = `${formatBytes(cachedBytes)} en el dispositivo`;
-    if (!hasRuntime) {
-      // Weights without the runtime that executes them: online this is invisible, offline it
-      // is the difference between working and not.
-      this.say('Faltan los ficheros del motor. Sin conexión no funcionará hasta descargarlo.');
-    }
+    const shown = storageFigure(report);
+    figure.textContent = shown.figure;
+    if (shown.warning) this.say(shown.warning);
   }
 }
