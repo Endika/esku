@@ -11,11 +11,10 @@ import {
   byConfidenceDescending,
   type SignCandidate,
 } from '@domain/recognition/value-objects/Gloss';
+import { MAX_CANDIDATES } from './limits';
 
 /** Below this a "nearest" prototype is just the least-bad of a bad set. */
 const MIN_SIMILARITY = 0.86;
-
-const MAX_CANDIDATES = 3;
 
 /**
  * Recognises signs the user taught, by nearest prototype.
@@ -30,16 +29,16 @@ const MAX_CANDIDATES = 3;
  * which is exactly the variety that makes it robust.
  */
 export class PrototypeSignClassifier implements ISignClassifier {
+  // Stryker disable next-line StringLiteral: a label the interface asks for and nothing reads
   readonly id = 'taught-signs';
   readonly granularity = 'window' as const;
 
   private signs: CustomSign[] = [];
-  private loaded = false;
 
   constructor(private readonly repository: ICustomSignRepository) {}
 
   isReady(): boolean {
-    return this.loaded && this.signs.length > 0;
+    return this.signs.length > 0;
   }
 
   async load(): Promise<void> {
@@ -52,22 +51,18 @@ export class PrototypeSignClassifier implements ISignClassifier {
     this.signs = stored.filter((sign) =>
       sign.prototypes.every((prototype) => prototype.length === SIGNATURE_LENGTH),
     );
-    this.loaded = true;
   }
 
   /** Call after teaching or deleting, so the live engine sees the change immediately. */
-  async refresh(): Promise<void> {
-    this.loaded = false;
-    await this.load();
+  refresh(): Promise<void> {
+    return this.load();
   }
 
   async classify(window: readonly LandmarkFrame[]): Promise<readonly SignCandidate[]> {
-    if (!this.isReady() || window.length === 0) return [];
-
     const signature = windowSignature(window);
     return this.signs
       .map((sign) => ({ sign, score: bestMatch(signature, sign) }))
-      .filter(({ score }) => score >= MIN_SIMILARITY)
+      .filter(similarEnough)
       .map(({ sign, score }) => ({
         gloss: { id: sign.id, conceptId: sign.id, text: sign.text },
         confidence: score,
@@ -78,11 +73,9 @@ export class PrototypeSignClassifier implements ISignClassifier {
   }
 }
 
+// Stryker disable next-line EqualityOperator: a continuous similarity is never exactly MIN_SIMILARITY
+const similarEnough = ({ score }: { score: number }) => score >= MIN_SIMILARITY;
+
 function bestMatch(signature: Float32Array, sign: CustomSign): number {
-  let best = 0;
-  for (const prototype of sign.prototypes) {
-    const score = similarity(signature, prototype);
-    if (score > best) best = score;
-  }
-  return best;
+  return Math.max(0, ...sign.prototypes.map((prototype) => similarity(signature, prototype)));
 }

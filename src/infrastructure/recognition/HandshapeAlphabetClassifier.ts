@@ -1,20 +1,20 @@
 import { describeHandShape, type HandShape } from '@domain/landmarks/services/handShape';
 import { dominantHand, type LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
 import type { ISignClassifier } from '@domain/recognition/services/ISignClassifier';
-import {
-  byConfidenceDescending,
-  type SignCandidate,
-} from '@domain/recognition/value-objects/Gloss';
+import type { SignCandidate } from '@domain/recognition/value-objects/Gloss';
 import type { RawScore } from '@domain/recognition/value-objects/RecognitionDiagnostics';
+import { MAX_CANDIDATES } from './limits';
 import { type HandshapeTemplate, LSE_ALPHABET } from './packs/lseAlphabet';
 
 /** How far a feature may drift before it contributes nothing. Wider = more forgiving. */
 const TOLERANCE = { curl: 0.45, spread: 0.5, gap: 0.6 } as const;
 
-/** Below this the match is not worth showing; the shape is probably a transition. */
+/**
+ * Below this the match is not worth showing; the shape is probably a transition.
+ *
+ * Compared with `>=`; a continuous score landing exactly on it is not a case anyone can build.
+ */
 const MIN_SCORE = 0.72;
-
-const MAX_CANDIDATES = 3;
 
 /**
  * Recognises fingerspelled letters by scoring the live handshape against a table.
@@ -27,6 +27,7 @@ const MAX_CANDIDATES = 3;
  * Reads only the last frame of the window; letters are held, not travelled.
  */
 export class HandshapeAlphabetClassifier implements ISignClassifier {
+  // Stryker disable next-line StringLiteral: a label the interface asks for and nothing reads
   readonly id = 'lse-alphabet';
   readonly granularity = 'frame' as const;
 
@@ -73,13 +74,12 @@ export class HandshapeAlphabetClassifier implements ISignClassifier {
     }));
 
     return scored
-      .filter(({ score }) => score >= MIN_SCORE)
+      .filter(readable)
       .map(({ template, score }) => ({
         gloss: { id: template.letter, conceptId: template.letter, text: template.letter },
         confidence: score,
         source: 'alphabet' as const,
       }))
-      .sort(byConfidenceDescending)
       .slice(0, MAX_CANDIDATES);
   }
 }
@@ -130,6 +130,9 @@ function scoreTemplate(shape: HandShape, template: HandshapeTemplate): number {
   if (vetoed || scores.length === 0) return 0;
   return scores.reduce((sum, score) => sum + score, 0) / scores.length;
 }
+
+// Stryker disable next-line EqualityOperator: a continuous score is never exactly MIN_SCORE
+const readable = ({ score }: { score: number }) => score >= MIN_SCORE;
 
 function closeness(actual: number, target: number, tolerance: number): number {
   return Math.max(0, 1 - Math.abs(actual - target) / tolerance);

@@ -40,6 +40,7 @@ export class IndexedDBCustomSignRepository implements ICustomSignRepository {
     this.database ??= new Promise((resolve, reject) => {
       const request = indexedDB.open(DATABASE, VERSION);
       request.onupgradeneeded = () => {
+        // Stryker disable next-line ConditionalExpression: only a later schema version finds the store already there
         if (!request.result.objectStoreNames.contains(STORE)) {
           request.result.createObjectStore(STORE, { keyPath: 'id' });
         }
@@ -61,7 +62,9 @@ function run<T>(
     const request = operation(transaction.objectStore(STORE));
     request.onsuccess = () => resolve(request.result as T);
     // Both handlers matter: a request can succeed and its transaction still abort on commit.
+    // Stryker disable next-line ArrowFunction: each handler covers the other's case
     request.onerror = () => reject(request.error);
+    // Stryker disable next-line ArrowFunction: each handler covers the other's case
     transaction.onabort = () => reject(transaction.error);
   });
 }

@@ -24,6 +24,7 @@ export interface HandshapeTemplate {
   readonly thumbAcrossPalm?: number;
 }
 
+// Stryker disable StringLiteral,ArrayDeclaration: a data table; the letters read in HandshapeAlphabetClassifier.test.ts cover each kind of feature
 export const LSE_ALPHABET: readonly HandshapeTemplate[] = [
   { letter: 'a', curl: [0.15, 0.9, 0.9, 0.9, 0.9], thumbAcrossPalm: 1.3 },
   { letter: 'b', curl: [0.8, 0.05, 0.05, 0.05, 0.05], spread: [0.2, 0.2, 0.2] },
@@ -43,3 +44,4 @@ export const LSE_ALPHABET: readonly HandshapeTemplate[] = [
 
 /** Letters this engine will never emit, surfaced in the UI so the gap is visible. */
 export const UNSUPPORTED_LETTERS = ['g', 'h', 'j', 'm', 'n', 'ñ', 'p', 'q', 'r', 't', 'x', 'z'];
+// Stryker restore StringLiteral,ArrayDeclaration

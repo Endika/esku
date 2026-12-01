@@ -27,9 +27,11 @@ export function matrix(rows: number, cols: number, data: Float32Array): Matrix {
 /** out = W · x + b, with `b` optional. */
 export function affine(w: Matrix, x: Float32Array, b?: Float32Array): Float32Array {
   const out = new Float32Array(w.rows);
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let row = 0; row < w.rows; row += 1) {
     let sum = b ? (b[row] ?? 0) : 0;
     const base = row * w.cols;
+    // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
     for (let col = 0; col < w.cols; col += 1) {
       sum += (w.data[base + col] ?? 0) * (x[col] ?? 0);
     }
@@ -45,6 +47,7 @@ export function layerNorm(
   epsilon = 1e-5,
 ): Float32Array {
   let mean = 0;
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < x.length; i += 1) mean += x[i] ?? 0;
   mean /= x.length;
 
@@ -57,6 +60,7 @@ export function layerNorm(
 
   const scale = 1 / Math.sqrt(variance + epsilon);
   const out = new Float32Array(x.length);
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < x.length; i += 1) {
     out[i] = ((x[i] ?? 0) - mean) * scale * (weight[i] ?? 0) + (bias[i] ?? 0);
   }
@@ -65,6 +69,7 @@ export function layerNorm(
 
 export function relu(x: Float32Array): Float32Array {
   const out = new Float32Array(x.length);
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < x.length; i += 1) out[i] = Math.max(0, x[i] ?? 0);
   return out;
 }
@@ -94,6 +99,7 @@ export function gruPass(
   hidden: number,
   reverse: boolean,
 ): Float32Array[] {
+  // Stryker disable next-line ArrayDeclaration: every index is assigned, presized or not
   const outputs: Float32Array[] = new Array(sequence.length);
   let state = new Float32Array(hidden);
 
@@ -124,6 +130,7 @@ export function gruStep(
   const gatesHidden = affine(direction.weightHh, state, direction.biasHh);
 
   const next = new Float32Array(hidden);
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < hidden; i += 1) {
     const reset = sigmoid((gatesInput[i] ?? 0) + (gatesHidden[i] ?? 0));
     const update = sigmoid((gatesInput[hidden + i] ?? 0) + (gatesHidden[hidden + i] ?? 0));
@@ -153,8 +160,10 @@ export function meanOverTime(sequence: readonly Float32Array[]): Float32Array {
   const width = sequence[0]?.length ?? 0;
   const out = new Float32Array(width);
   for (const step of sequence) {
+    // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
     for (let i = 0; i < width; i += 1) out[i] = (out[i] ?? 0) + (step[i] ?? 0);
   }
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < width; i += 1) out[i] = (out[i] ?? 0) / sequence.length;
   return out;
 }
@@ -171,6 +180,7 @@ export function softmax(logits: Float32Array): Float32Array {
     out[i] = value;
     total += value;
   }
+  // Stryker disable next-line EqualityOperator: one step past a typed array's end writes nothing
   for (let i = 0; i < out.length; i += 1) out[i] = (out[i] ?? 0) / total;
   return out;
 }

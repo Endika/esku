@@ -1,6 +1,8 @@
+import { describeHandShape } from '@domain/landmarks/services/handShape';
 import { describe, expect, it } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
 import { HandshapeAlphabetClassifier } from '../HandshapeAlphabetClassifier';
+import type { HandshapeTemplate } from '../packs/lseAlphabet';
 
 type Curls = [number, number, number, number, number];
 
@@ -19,28 +21,19 @@ async function readAll(curls: Curls): Promise<string[]> {
 }
 
 describe('HandshapeAlphabetClassifier', () => {
-  it('reads L from an extended thumb and index', async () => {
-    expect(await readLetter([0, 0, 0.9, 0.9, 0.9])).toBe('l');
-  });
+  it('reads each letter from its handshape', async () => {
+    const shapes: [string, Curls][] = [
+      ['l', [0, 0, 0.9, 0.9, 0.9]],
+      ['y', [0, 0.9, 0.9, 0.9, 0]],
+      ['i', [0.9, 0.9, 0.9, 0.9, 0]],
+      ['w', [0.9, 0, 0, 0, 0.9]],
+      ['b', [0.9, 0, 0, 0, 0]],
+      ['d', [0.4, 0, 0.85, 0.85, 0.85]],
+    ];
 
-  it('reads Y from an extended thumb and pinky', async () => {
-    expect(await readLetter([0, 0.9, 0.9, 0.9, 0])).toBe('y');
-  });
-
-  it('reads I from an extended pinky alone', async () => {
-    expect(await readLetter([0.9, 0.9, 0.9, 0.9, 0])).toBe('i');
-  });
-
-  it('reads W from three extended fingers', async () => {
-    expect(await readLetter([0.9, 0, 0, 0, 0.9])).toBe('w');
-  });
-
-  it('reads B from four extended fingers with the thumb folded in', async () => {
-    expect(await readLetter([0.9, 0, 0, 0, 0])).toBe('b');
-  });
-
-  it('reads D from an extended index with the thumb held against the middle finger', async () => {
-    expect(await readLetter([0.4, 0, 0.85, 0.85, 0.85])).toBe('d');
+    for (const [letter, curls] of shapes) {
+      expect(await readLetter(curls), letter).toBe(letter);
+    }
   });
 
   it('declines rather than guess when a defining feature is wrong', async () => {
@@ -76,6 +69,10 @@ describe('HandshapeAlphabetClassifier', () => {
       expect(scores).toEqual([...scores].sort((a, b) => b - a));
     });
 
+    it('starts empty', () => {
+      expect(new HandshapeAlphabetClassifier().lastScores).toEqual([]);
+    });
+
     it('empties rather than going stale when no hand is visible', async () => {
       const hand = buildHand({ curls: [0, 0, 0.9, 0.9, 0.9] });
       await classifier.classify([buildFrame(0, hand)]);
@@ -107,9 +104,58 @@ describe('HandshapeAlphabetClassifier', () => {
     expect(candidates[0]?.gloss.text).toBe('l');
   });
 
+  it('is always ready, having nothing to load', () => {
+    expect(classifier.isReady()).toBe(true);
+  });
+
   it('never offers more than three candidates', async () => {
-    const letters = await readAll([0, 0, 0.9, 0.9, 0.9]);
-    expect(letters.length).toBeLessThanOrEqual(3);
+    const four = ['p', 'q', 'r', 's'].map((letter) => ({
+      letter,
+      curl: [null, null, null, null, 0],
+    }));
+
+    const candidates = await new HandshapeAlphabetClassifier(four).classify([
+      buildFrame(0, buildHand({ curls: [0, 0, 0, 0, 0] })),
+    ]);
+
+    expect(candidates.map((c) => c.gloss.text)).toEqual(['p', 'q', 'r']);
+  });
+
+  describe('a template scores only what it constrains', () => {
+    const hand = buildHand({ curls: [0.2, 0.6, 0.1, 0.8, 0.3] });
+    const shape = describeHandShape(hand);
+    const onlyThumb = [shape.curl[0] ?? 0, null, null, null, null];
+
+    async function scoreOf(template: Omit<HandshapeTemplate, 'letter'>): Promise<number> {
+      const engine = new HandshapeAlphabetClassifier([{ letter: 'x', ...template }]);
+      await engine.classify([buildFrame(0, hand)]);
+      return engine.lastScores[0]?.confidence ?? Number.NaN;
+    }
+
+    it('counts a feature that matches as a perfect one, and ignores null targets', async () => {
+      expect(await scoreOf({ curl: onlyThumb })).toBeCloseTo(1, 6);
+      expect(
+        await scoreOf({ curl: onlyThumb, spread: [shape.spread[0] ?? 0, null, null] }),
+      ).toBeCloseTo(1, 6);
+    });
+
+    it.each([
+      ['a curl', { curl: [(shape.curl[0] ?? 0) + 0.225, null, null, null, null] }],
+      ['a spread', { curl: onlyThumb, spread: [(shape.spread[0] ?? 0) + 0.25, null, null] }],
+      ['the thumb-index gap', { curl: onlyThumb, thumbIndexGap: shape.thumbIndexGap + 0.3 }],
+      [
+        'the thumb across the palm',
+        { curl: onlyThumb, thumbAcrossPalm: shape.thumbAcrossPalm + 0.3 },
+      ],
+    ])('weighs %s against its own tolerance', async (_feature, template) => {
+      const expected = _feature === 'a curl' ? 0.5 : 0.75;
+
+      expect(await scoreOf(template as Omit<HandshapeTemplate, 'letter'>)).toBeCloseTo(expected, 6);
+    });
+
+    it('scores nothing for a template that asks for nothing', async () => {
+      expect(await scoreOf({ curl: [null, null, null, null, null] })).toBe(0);
+    });
   });
 
   it('tags what it reads as alphabet, so the transcript spells rather than spaces', async () => {
