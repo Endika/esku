@@ -31,3 +31,7 @@ tools/train/.cache_*.npz
 tools/browser/chrome-linux64
 tools/browser/videos
 tools/browser/*.zip
+
+# Mutation testing scratch.
+.stryker-tmp/
+reports/
