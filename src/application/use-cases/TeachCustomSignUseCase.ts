@@ -10,6 +10,7 @@ import { windowSignature } from '@domain/recognition/services/windowSignature';
 
 export class EmptySignTextError extends Error {
   constructor() {
+    // Stryker disable next-line StringLiteral: wording
     super('A taught sign needs a word to write when it is recognised');
     this.name = 'EmptySignTextError';
   }

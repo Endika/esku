@@ -7,11 +7,10 @@ import {
   byConfidenceDescending,
   type SignCandidate,
 } from '@domain/recognition/value-objects/Gloss';
-import type {
-  RawScore,
-  RecognitionDiagnostics,
-  SignatureProfile,
-  WindowVeto,
+import {
+  EMPTY_DIAGNOSTICS,
+  type RecognitionDiagnostics,
+  type WindowVeto,
 } from '@domain/recognition/value-objects/RecognitionDiagnostics';
 import { Transcript } from '@domain/transcript/entities/Transcript';
 
@@ -29,15 +28,39 @@ export interface RecognitionUpdate {
 
 export type RecognitionListener = (update: RecognitionUpdate) => void;
 
+/**
+ * 0.45, and it is the number that decides: it is a *second* floor, applied on top of the
+ * 0.30 the vocabulary engine enforces, so a word has to clear this one.
+ *
+ * It was 0.60, set when this figure looked unaffordable: a third of the windows landing in
+ * gaps between annotated sentences got a word written, and the gate barely discriminated.
+ * Over half of that third was the model's own `__NADA__` class being written as a word.
+ * The negatives an earlier version of this comment said the corpus could not supply had
+ * been trained and shipped all along, and nothing on this side read them. With the
+ * abstention honoured, 0.60 writes into 13.3% of pause windows (sd 2.1, four held-out
+ * signers' worth of seeds) rather than 30.0%, and that is what freed this knob.
+ *
+ * 0.45 spends the room on recall: **37.3% → 44.2%** (sd 0.7) of signs written correctly on
+ * real continuous signing, with pause babble at 19.9% (sd 1.9) — still well under the 30%
+ * that shipped for months. All four seeds gain. Lower gates keep paying (46.4% at 0.40,
+ * 50.9% at 0.30) but babble climbs with them past what this corpus can defend.
+ */
+const WINDOW_FLOOR = 0.45;
+
 /** Emitted alongside edits, which change the text without any new camera input. */
 const EMPTY_FRAME: LandmarkFrame = { timestampMs: 0, hands: [] };
 
 export class CaptureCancelledError extends Error {
   constructor() {
+    // Stryker disable next-line StringLiteral: wording
     super('The capture was cancelled before a sign was completed');
     this.name = 'CaptureCancelledError';
   }
 }
+
+type Counters = { -readonly [K in keyof RecognitionDiagnostics]: RecognitionDiagnostics[K] };
+
+const freshCounters = (): Counters => ({ ...EMPTY_DIAGNOSTICS });
 
 interface PendingCapture {
   readonly resolve: (window: readonly LandmarkFrame[]) => void;
@@ -48,8 +71,8 @@ interface PendingCapture {
  * Drives the whole live pipeline: camera → segmenter → classifiers → stabiliser → transcript.
  *
  * The stabiliser is what makes the output readable: without it a held handshape would append
- * its letter on every single frame. Frame- and window-granularity engines get their own
- * stabiliser, because a letter being held is not evidence about the last completed sign.
+ * its letter on every single frame. Only frame-granularity engines need it; a completed sign
+ * is asked once and judged against `WINDOW_FLOOR`.
  */
 export class RecognizeSignsUseCase {
   private readonly segmenter = new SignSegmenter();
@@ -67,24 +90,6 @@ export class RecognizeSignsUseCase {
    * greedy collapse. The rule was already here; it just had the wrong constant.
    */
   private readonly frameStabilizer = new CandidateStabilizer(1, 0.5);
-  /**
-   * 0.45, and it is the number that decides: it is a *second* floor, applied on top of the
-   * 0.30 the vocabulary engine enforces, so a word has to clear this one.
-   *
-   * It was 0.60, set when this figure looked unaffordable: a third of the windows landing in
-   * gaps between annotated sentences got a word written, and the gate barely discriminated.
-   * Over half of that third was the model's own `__NADA__` class being written as a word.
-   * The negatives an earlier version of this comment said the corpus could not supply had
-   * been trained and shipped all along, and nothing on this side read them. With the
-   * abstention honoured, 0.60 writes into 13.3% of pause windows (sd 2.1, four held-out
-   * signers' worth of seeds) rather than 30.0%, and that is what freed this knob.
-   *
-   * 0.45 spends the room on recall: **37.3% → 44.2%** (sd 0.7) of signs written correctly on
-   * real continuous signing, with pause babble at 19.9% (sd 1.9) — still well under the 30%
-   * that shipped for months. All four seeds gain. Lower gates keep paying (46.4% at 0.40,
-   * 50.9% at 0.30) but babble climbs with them past what this corpus can defend.
-   */
-  private readonly windowStabilizer = new CandidateStabilizer(1, 0.45);
   private transcript = new Transcript();
   /**
    * Letters or words, never both. The alphabet engine was trained on fingerspelling alone and
@@ -107,18 +112,7 @@ export class RecognizeSignsUseCase {
    */
   private pendingWindow: readonly LandmarkFrame[] | null = null;
 
-  private framesSeen = 0;
-  private framesWithHands = 0;
-  private windowsClosed = 0;
-  private lastWindowFrames = 0;
-  private vocabularyInvocations = 0;
-  private lastRawTop: readonly RawScore[] = [];
-  private lastVeto: WindowVeto | null = null;
-  private wordsEmitted = 0;
-  private lettersEmitted = 0;
-  private lastSignature: SignatureProfile | null = null;
-  private framesFailed = 0;
-  private lastFailure: string | null = null;
+  private counters = freshCounters();
   /** The segmenter outlives a session, so short-window counts are read as a delta. */
   private shortWindowsAtStart = 0;
 
@@ -139,14 +133,12 @@ export class RecognizeSignsUseCase {
     this.pendingWindow = null;
     this.segmenter.reset();
     this.frameStabilizer.release();
-    this.windowStabilizer.release();
     this.listener = null;
   }
 
   clear(): void {
     this.transcript = this.transcript.clear();
     this.frameStabilizer.release();
-    this.windowStabilizer.release();
     this.emit([], EMPTY_FRAME);
   }
 
@@ -154,7 +146,6 @@ export class RecognizeSignsUseCase {
     this.transcript = this.transcript.removeLast();
     // Releasing lets the user re-sign what they just deleted, which is usually the point.
     this.frameStabilizer.release();
-    this.windowStabilizer.release();
     this.emit([], EMPTY_FRAME);
   }
 
@@ -168,7 +159,6 @@ export class RecognizeSignsUseCase {
     this.pendingWindow = null;
     this.segmenter.reset();
     this.frameStabilizer.release();
-    this.windowStabilizer.release();
     for (const engine of this.classifiers) engine.reset?.();
   }
 
@@ -204,18 +194,18 @@ export class RecognizeSignsUseCase {
   }
 
   private async onFrame(frame: LandmarkFrame): Promise<void> {
-    this.framesSeen += 1;
+    this.counters.framesSeen += 1;
     if (frame.hands.length === 0) {
       // A hand leaving frame is a deliberate boundary: it lets the same letter repeat.
       this.frameStabilizer.release();
     } else {
-      this.framesWithHands += 1;
+      this.counters.framesWithHands += 1;
     }
 
     const closedWindow = this.segmenter.push(frame);
     if (closedWindow) {
-      this.windowsClosed += 1;
-      this.lastWindowFrames = closedWindow.length;
+      this.counters.windowsClosed += 1;
+      this.counters.lastWindowFrames = closedWindow.length;
       this.pendingWindow = closedWindow;
     }
 
@@ -246,24 +236,26 @@ export class RecognizeSignsUseCase {
       const pending = this.pendingWindow;
       this.pendingWindow = null;
       if (pending && !this.spelling) {
-        this.vocabularyInvocations += 1;
+        this.counters.vocabularyInvocations += 1;
         const words = await this.classifyWindow(pending);
-        this.lastRawTop = this.collectRawScores();
-        this.lastSignature = this.collectSignatureProfile();
+        this.counters.lastRawTop =
+          this.windowEngines().find((engine) => engine.lastScores?.length)?.lastScores ?? [];
+        this.counters.lastSignature =
+          this.windowEngines().find((engine) => engine.lastSignatureProfile)
+            ?.lastSignatureProfile ?? null;
         const top = words[0] ?? null;
-        const word = this.windowStabilizer.accept(top);
+        const word = top && top.confidence >= WINDOW_FLOOR ? top : null;
         if (word) this.append(word, frame.timestampMs);
-        this.lastVeto = this.attributeVeto(top, word);
-        this.windowStabilizer.release();
+        this.counters.lastVeto = this.attributeVeto(top, word);
       }
 
-      this.lastFailure = null;
+      this.counters.lastFailure = null;
       this.emit(live, frame);
     } catch (error) {
       // Every later frame usually throws the same way, so the console gets one per streak.
-      if (this.lastFailure === null) console.error(error);
-      this.framesFailed += 1;
-      this.lastFailure = error instanceof Error ? error.message : String(error);
+      if (this.counters.lastFailure === null) console.error(error);
+      this.counters.framesFailed += 1;
+      this.counters.lastFailure = error instanceof Error ? error.message : String(error);
       this.emit([], frame);
     } finally {
       this.busy = false;
@@ -283,9 +275,7 @@ export class RecognizeSignsUseCase {
     window: readonly LandmarkFrame[],
   ): Promise<readonly SignCandidate[]> {
     if ((granularity === 'frame') !== this.spelling) return [];
-    const engines = this.classifiers.filter(
-      (engine) => engine.granularity === granularity && engine.isReady(),
-    );
+    const engines = this.enginesOf(granularity).filter((engine) => engine.isReady());
     const results = await Promise.all(engines.map((engine) => engine.classify(window)));
     return results.flat().sort(byConfidenceDescending);
   }
@@ -293,8 +283,8 @@ export class RecognizeSignsUseCase {
   private append(candidate: SignCandidate, atMs: number): void {
     // Counted apart: a panel reading "2 words" while the vocabulary was vetoed every time
     // says the alphabet spoke, and conflating them hid exactly that.
-    if (candidate.source === 'alphabet') this.lettersEmitted += 1;
-    else this.wordsEmitted += 1;
+    if (candidate.source === 'alphabet') this.counters.lettersEmitted += 1;
+    else this.counters.wordsEmitted += 1;
     this.transcript = this.transcript.append({
       text: candidate.gloss.text,
       source: candidate.source,
@@ -303,82 +293,46 @@ export class RecognizeSignsUseCase {
     });
   }
 
+  private enginesOf(granularity: 'frame' | 'window'): readonly ISignClassifier[] {
+    return this.classifiers.filter((engine) => engine.granularity === granularity);
+  }
+
+  private windowEngines(): readonly ISignClassifier[] {
+    return this.enginesOf('window');
+  }
+
   /**
    * Which floor rejected a completed sign.
    *
    * An empty `classify` means the engine's own floor took it — unless the engine abstained,
    * which is the model answering "nobody is signing" and not a near miss. A candidate that
-   * survived the floor and still produced no word was stopped by the stabiliser's, a different
-   * and higher number. Anything else is the already-emitted latch.
+   * survived the floor and still produced no word was stopped by `WINDOW_FLOOR`, a different
+   * and higher number.
    */
   private attributeVeto(
     top: SignCandidate | null,
     emitted: SignCandidate | null,
   ): WindowVeto | null {
     if (emitted) return null;
-    if (!top) return this.windowAbstained() ? 'abstention' : 'classifier';
-    return top.confidence < this.windowStabilizer.threshold ? 'stabilizer' : 'duplicate';
-  }
-
-  private windowAbstained(): boolean {
-    return this.classifiers.some(
-      (engine) => engine.granularity === 'window' && engine.lastAbstained === true,
-    );
-  }
-
-  private collectRawScores(): readonly RawScore[] {
-    for (const engine of this.classifiers) {
-      if (engine.granularity === 'window' && engine.lastScores?.length) return engine.lastScores;
-    }
-    return [];
-  }
-
-  private collectSignatureProfile(): SignatureProfile | null {
-    for (const engine of this.classifiers) {
-      if (engine.granularity === 'window' && engine.lastSignatureProfile) {
-        return engine.lastSignatureProfile;
-      }
-    }
-    return null;
+    if (top) return 'stabilizer';
+    return this.windowEngines().some((engine) => engine.lastAbstained)
+      ? 'abstention'
+      : 'classifier';
   }
 
   private resetDiagnostics(): void {
-    this.framesSeen = 0;
-    this.framesWithHands = 0;
-    this.windowsClosed = 0;
-    this.lastWindowFrames = 0;
-    this.vocabularyInvocations = 0;
-    this.lastRawTop = [];
-    this.lastVeto = null;
-    this.wordsEmitted = 0;
-    this.lettersEmitted = 0;
-    this.lastSignature = null;
-    this.framesFailed = 0;
-    this.lastFailure = null;
+    this.counters = freshCounters();
     this.shortWindowsAtStart = this.segmenter.discardedShortWindows;
   }
 
   private get diagnostics(): RecognitionDiagnostics {
     return {
-      framesSeen: this.framesSeen,
-      framesWithHands: this.framesWithHands,
-      windowsClosed: this.windowsClosed,
+      ...this.counters,
       windowsTooShort: this.segmenter.discardedShortWindows - this.shortWindowsAtStart,
-      lastWindowFrames: this.lastWindowFrames,
       segmenterActive: this.segmenter.isActive,
       pendingFrames: this.segmenter.pendingFrames,
-      vocabularyReady: this.classifiers.some(
-        (engine) => engine.granularity === 'window' && engine.isReady(),
-      ),
-      vocabularyInvocations: this.vocabularyInvocations,
-      lastRawTop: this.lastRawTop,
-      lastVeto: this.lastVeto,
-      wordsEmitted: this.wordsEmitted,
-      lettersEmitted: this.lettersEmitted,
-      lastSignature: this.lastSignature,
+      vocabularyReady: this.windowEngines().some((engine) => engine.isReady()),
       frameCost: this.source.frameCost?.() ?? null,
-      framesFailed: this.framesFailed,
-      lastFailure: this.lastFailure,
     };
   }
 
@@ -388,7 +342,7 @@ export class RecognizeSignsUseCase {
       candidates,
       frame,
       diagnostics: this.diagnostics,
-      failing: this.lastFailure !== null,
+      failing: this.counters.lastFailure !== null,
     });
   }
 }

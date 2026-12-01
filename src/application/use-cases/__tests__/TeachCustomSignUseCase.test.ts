@@ -6,13 +6,16 @@ import { SIGNATURE_LENGTH } from '@domain/recognition/services/windowSignature';
 import { InMemoryCustomSignRepository } from '@infrastructure/persistence/InMemoryCustomSignRepository';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
-import { EmptySignTextError, TeachCustomSignUseCase } from '../TeachCustomSignUseCase';
+import { TeachCustomSignUseCase } from '../TeachCustomSignUseCase';
 
 function record(nudge = 0) {
   return Array.from({ length: 10 }, (_, i) =>
     buildFrame(i * 33, buildHand({ curls: [0.9, 0, 0.9, 0.9, 0.9], offset: { x: nudge, y: 0 } })),
   );
 }
+
+/** A hand that drops out for one frame still carries a sign. */
+const withDropout = (frames: ReturnType<typeof record>) => [...frames, buildFrame(999, null)];
 
 const EMPTY_RECORDING = [buildFrame(0, null), buildFrame(33, null)];
 
@@ -30,7 +33,11 @@ describe('TeachCustomSignUseCase', () => {
   });
 
   it('stores one prototype per usable recording', async () => {
-    const sign = await teach.execute('ibuprofeno', [record(0), record(0.02), record(0.04)]);
+    const sign = await teach.execute('ibuprofeno', [
+      record(0),
+      withDropout(record(0.02)),
+      record(0.04),
+    ]);
 
     expect(sign.prototypes).toHaveLength(3);
     expect(sign.prototypes[0]).toHaveLength(SIGNATURE_LENGTH);
@@ -44,15 +51,28 @@ describe('TeachCustomSignUseCase', () => {
     expect(sign.createdAtMs).toBe(1_700_000_000_000);
   });
 
+  it('stamps and names a sign itself unless told how', async () => {
+    const before = Date.now();
+    const sign = await new TeachCustomSignUseCase(repository).execute('ibuprofeno', [
+      record(0),
+      record(0.02),
+      record(0.04),
+    ]);
+
+    expect(sign.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sign.createdAtMs).toBeGreaterThanOrEqual(before);
+    expect(sign.createdAtMs).toBeLessThanOrEqual(Date.now());
+  });
+
   it('trims the text it will write', async () => {
     const sign = await teach.execute('  ibuprofeno  ', [record(0), record(0.02), record(0.04)]);
     expect(sign.text).toBe('ibuprofeno');
   });
 
   it('rejects a sign with no word to write', async () => {
-    await expect(teach.execute('   ', [record(0), record(0.02), record(0.04)])).rejects.toThrow(
-      EmptySignTextError,
-    );
+    await expect(
+      teach.execute('   ', [record(0), record(0.02), record(0.04)]),
+    ).rejects.toMatchObject({ name: 'EmptySignTextError' });
   });
 
   it('rejects fewer than three examples', async () => {
