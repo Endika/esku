@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.9](https://github.com/Endika/esku/compare/v1.19.8...v1.19.9) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump glob override to 14 and cross-spawn to 7.1 ([3442a71](https://github.com/Endika/esku/commit/3442a71edb679410f4eda0255d3079b27c8a6573))
+
 ## [1.19.8](https://github.com/Endika/esku/compare/v1.19.7...v1.19.8) (2026-11-23)
 
 
