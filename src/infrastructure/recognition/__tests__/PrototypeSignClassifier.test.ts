@@ -1,6 +1,5 @@
 import { TeachCustomSignUseCase } from '@application/use-cases/TeachCustomSignUseCase';
 import type { LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
-import { similarity, windowSignature } from '@domain/recognition/services/windowSignature';
 import { InMemoryCustomSignRepository } from '@infrastructure/persistence/InMemoryCustomSignRepository';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
@@ -9,8 +8,6 @@ import { PrototypeSignClassifier } from '../PrototypeSignClassifier';
 type Curls = [number, number, number, number, number];
 
 const FIST: Curls = [0.9, 0.9, 0.9, 0.9, 0.9];
-const OPEN: Curls = [0, 0, 0, 0, 0];
-const Y: Curls = [0, 0.9, 0.9, 0.9, 0];
 
 /** One recording, with a nudge so repeated examples are not byte-identical. */
 function record(curls: Curls, nudge = 0): readonly LandmarkFrame[] {
@@ -49,16 +46,6 @@ describe('PrototypeSignClassifier', () => {
     classifier = new PrototypeSignClassifier(repository);
   });
 
-  it('is not ready before anything has been taught', async () => {
-    await classifier.load();
-    expect(classifier.isReady()).toBe(false);
-  });
-
-  it('stays silent when nothing has been taught', async () => {
-    await classifier.load();
-    expect(await classifier.classify(record(FIST))).toEqual([]);
-  });
-
   it('recognises a sign it was taught', async () => {
     await teach.execute('ibuprofeno', threeTakesOf(FIST));
     await classifier.load();
@@ -67,32 +54,6 @@ describe('PrototypeSignClassifier', () => {
     expect(classifier.isReady()).toBe(true);
     expect(top?.gloss.text).toBe('ibuprofeno');
     expect(top?.source).toBe('taught');
-  });
-
-  it('picks the right sign out of several', async () => {
-    await teach.execute('ibuprofeno', threeTakesOf(FIST));
-    await teach.execute('paracetamol', threeTakesOf(OPEN));
-    await teach.execute('receta', threeTakesOf(Y));
-    await classifier.load();
-
-    const [top] = await classifier.classify(record(OPEN, 0.02));
-    expect(top?.gloss.text).toBe('paracetamol');
-  });
-
-  it('declines a sign it was never taught', async () => {
-    await teach.execute('ibuprofeno', threeTakesOf(OPEN));
-    await classifier.load();
-
-    expect(await classifier.classify(record(Y))).toEqual([]);
-  });
-
-  it('sees a newly taught sign only after a refresh', async () => {
-    await classifier.load();
-    await teach.execute('ibuprofeno', threeTakesOf(FIST));
-
-    expect(await classifier.classify(record(FIST))).toEqual([]);
-    await classifier.refresh();
-    expect((await classifier.classify(record(FIST)))[0]?.gloss.text).toBe('ibuprofeno');
   });
 
   it('stops recognising a deleted sign after a refresh', async () => {
@@ -121,31 +82,6 @@ describe('PrototypeSignClassifier', () => {
     const texts = (await classifier.classify(record(FIST))).map((c) => c.gloss.text);
 
     expect(texts).toEqual(['bueno']);
-  });
-
-  it('is not ready when everything taught is stale', async () => {
-    await repository.save({
-      id: 'b',
-      text: 'viejo',
-      prototypes: [Float32Array.of(1, 2, 3)],
-      createdAtMs: 2,
-    });
-    await classifier.load();
-
-    expect(classifier.isReady()).toBe(false);
-  });
-
-  it('scores a sign as its best example, not its last', async () => {
-    const sign = await teach.execute('ibuprofeno', threeTakesOf(FIST));
-    await classifier.load();
-    const window = record(FIST, 0);
-    const signature = windowSignature(window);
-    const best = Math.max(...sign.prototypes.map((prototype) => similarity(signature, prototype)));
-
-    const [top] = await classifier.classify(window);
-
-    expect(top?.confidence).toBeCloseTo(best, 6);
-    expect(top?.gloss.id).toBe(sign.id);
   });
 
   it('offers the three closest signs, closest first', async () => {

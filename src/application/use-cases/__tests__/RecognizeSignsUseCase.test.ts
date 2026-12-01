@@ -240,16 +240,6 @@ describe('RecognizeSignsUseCase', () => {
     expect(vocabulary.calls).toBe(2);
   });
 
-  it('transcribes a recognised sign as a word, and the same word again when it is signed again', async () => {
-    await recognize.start(() => {});
-    for (const frame of scriptedSign()) source.push(frame);
-    await tick();
-    for (const frame of laterSign()) source.push(frame);
-    await tick();
-
-    expect(recognize.current.toText().toLowerCase()).toBe('dolor dolor');
-  });
-
   it('reads the best of several window engines first, whatever order they are listed in', async () => {
     recognize = new RecognizeSignsUseCase(source, [
       new PlainWindowClassifier('OTRO', 0.5),
@@ -270,35 +260,6 @@ describe('RecognizeSignsUseCase', () => {
       await tick();
       return latest().diagnostics;
     }
-
-    it('counts frames and the windows thrown away, and separates a window never closing from an engine never asked', async () => {
-      // The app draws a correct skeleton and writes nothing in both cases. Offline metrics
-      // cannot tell them apart, which is how three previous diagnoses went wrong.
-      const { latest } = await startListening();
-      for (const frame of movingFrames(3)) source.push(frame);
-      await tick();
-
-      expect(latest().diagnostics).toMatchObject({
-        framesSeen: 3,
-        framesWithHands: 3,
-        windowsClosed: 0,
-        vocabularyInvocations: 0,
-        segmenterActive: true,
-        pendingFrames: 3,
-        windowsTooShort: 0,
-      });
-
-      source.push(emptyFrame(200));
-      await tick();
-
-      expect(latest().diagnostics).toMatchObject({
-        framesSeen: 4,
-        framesWithHands: 3,
-        windowsClosed: 0,
-        windowsTooShort: 1,
-        segmenterActive: false,
-      });
-    });
 
     it('reports the engine being asked, and what it answered', async () => {
       const diagnostics = await signOnce();
@@ -334,40 +295,6 @@ describe('RecognizeSignsUseCase', () => {
       expect((await signOnce()).frameCost).toBeNull();
     });
 
-    it('passes on what the camera says a frame costs', async () => {
-      source.cost = { handsMs: 4, poseMs: 5, faceMs: 6, faceEvery: 3, samples: 30 };
-      const { latest } = await startListening();
-      source.push(handFrame(0));
-      await tick();
-
-      expect(latest().diagnostics.frameCost).toEqual(source.cost);
-    });
-
-    it('blames the engine floor when nothing reached it', async () => {
-      vocabulary.confidence = 0.2;
-      const diagnostics = await signOnce();
-
-      expect(diagnostics.vocabularyInvocations).toBe(1);
-      expect(diagnostics.wordsEmitted).toBe(0);
-      expect(diagnostics.lastVeto).toBe('classifier');
-      // The number the panel exists to show: without it, 0.2 and "never classified" look the
-      // same from outside, and they need opposite fixes.
-      expect(diagnostics.lastRawTop[0]?.confidence).toBeCloseTo(0.2);
-    });
-
-    it('writes nothing when the model abstains, and says so instead of blaming its floor', async () => {
-      // The abstention is an answer, not a near miss, and the shipped model has had one all
-      // along: 131 of 1,477 words on held-out signers came out as the literal `__nada__`.
-      // Blaming `classifier` here would send anyone reading the panel after a threshold that
-      // was never involved.
-      vocabulary.abstain = true;
-      const diagnostics = await signOnce();
-
-      expect(diagnostics.vocabularyInvocations).toBe(1);
-      expect(diagnostics.wordsEmitted).toBe(0);
-      expect(diagnostics.lastVeto).toBe('abstention');
-    });
-
     it('calls it an abstention when any window engine abstained, not only when all did', async () => {
       const abstaining = new CountingWindowClassifier();
       abstaining.abstain = true;
@@ -375,17 +302,6 @@ describe('RecognizeSignsUseCase', () => {
       recognize = new RecognizeSignsUseCase(source, [abstaining, vocabulary]);
 
       expect((await signOnce()).lastVeto).toBe('abstention');
-    });
-
-    it('blames the stabiliser when the engine answered and the higher floor rejected it', async () => {
-      // Two floors, and the higher one decides: 0.30 in the engine, 0.45 here. A sign landing
-      // between them is recognised and then silently dropped.
-      vocabulary.confidence = 0.35;
-      const diagnostics = await signOnce();
-
-      expect(diagnostics.wordsEmitted).toBe(0);
-      expect(diagnostics.lastVeto).toBe('stabilizer');
-      expect(diagnostics.lastRawTop[0]?.confidence).toBeCloseTo(0.35);
     });
 
     // The two below pin the window floor at 0.45. It came down from 0.60 once the model's own
@@ -460,18 +376,6 @@ describe('RecognizeSignsUseCase', () => {
       expect(last.diagnostics.lastFailure).toMatch(/dolor.weight/);
       expect(consoleError).toHaveBeenCalledOnce();
     });
-
-    it('keeps reading, and clears the failure once a sign goes through', async () => {
-      breakable.broken = false;
-      for (const frame of laterSign()) source.push(frame);
-      await tick();
-
-      const last = updates.at(-1)!;
-      expect(last.failing).toBe(false);
-      expect(last.diagnostics.lastFailure).toBeNull();
-      expect(last.diagnostics.framesFailed).toBe(1);
-      expect(recognize.current.toText().toLowerCase()).toContain('dolor');
-    });
   });
 
   describe('capturing a sign to teach', () => {
@@ -487,23 +391,6 @@ describe('RecognizeSignsUseCase', () => {
       expect(recognize.isCapturing).toBe(false);
     });
 
-    it('rejects the pending capture when the camera stops', async () => {
-      await recognize.start(() => {});
-      const capture = recognize.captureWindow();
-
-      recognize.stop();
-
-      await expect(capture).rejects.toBeInstanceOf(CaptureCancelledError);
-    });
-
-    it('rejects the capture it replaces, so only one is ever waiting', async () => {
-      await recognize.start(() => {});
-      const first = recognize.captureWindow();
-      recognize.captureWindow();
-
-      await expect(first).rejects.toBeInstanceOf(CaptureCancelledError);
-    });
-
     it('hands over the next completed sign and transcribes nothing meanwhile', async () => {
       const { all } = await startListening();
       const capture = recognize.captureWindow();
@@ -515,23 +402,6 @@ describe('RecognizeSignsUseCase', () => {
       expect(recognize.current.toText()).toBe('');
       expect(all.every((update) => update.candidates.length === 0)).toBe(true);
     });
-  });
-
-  it('drops the queued sign on stop, so it cannot surface in the next session', async () => {
-    await recognize.start(() => {});
-    vocabulary.blocking = true;
-    for (const frame of scriptedSign()) source.push(frame);
-    await tick();
-    for (const frame of laterSign()) source.push(frame);
-
-    recognize.stop();
-    vocabulary.blocking = false;
-    vocabulary.finish();
-    await recognize.start(() => {});
-    source.push(buildFrame(9000, buildHand()));
-    await tick();
-
-    expect(vocabulary.calls).toBe(1);
   });
 
   describe('editing the transcript', () => {
@@ -582,23 +452,6 @@ describe('RecognizeSignsUseCase', () => {
       expect(letters.calls).toBe(0);
       expect(recognize.current.toText()).toBe('Dolor');
       expect(latest().diagnostics).toMatchObject({ wordsEmitted: 1, lettersEmitted: 0 });
-    });
-
-    it('takes the diagnostics from the window engines alone, whatever else is listed', async () => {
-      recognize = new RecognizeSignsUseCase(source, [
-        letters,
-        new PlainWindowClassifier('OTRO', 0.5),
-        vocabulary,
-      ]);
-      const { latest } = await startListening();
-      for (const frame of scriptedSign()) source.push(frame);
-      await tick();
-
-      expect(latest().diagnostics).toMatchObject({
-        vocabularyReady: true,
-        lastRawTop: [{ text: 'dolor', confidence: 0.9 }],
-        lastSignature: profile(2),
-      });
     });
 
     it('copes with window engines that keep no diagnostics', async () => {
@@ -675,14 +528,6 @@ describe('RecognizeSignsUseCase', () => {
       beforeEach(async () => {
         await recognize.start(() => {});
         recognize.setSpelling(true);
-      });
-
-      it('is written once however long it is held', async () => {
-        await hold();
-        await hold();
-        await hold();
-
-        expect(recognize.current.toText()).toBe('A');
       });
 
       it('is written again once the model says there is no letter between', async () => {

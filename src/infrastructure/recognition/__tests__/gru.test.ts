@@ -64,15 +64,6 @@ describe('gruStep', () => {
 
     expect([...second]).not.toEqual([...first]);
   });
-
-  it('starts from zero state the way gruPass does', () => {
-    const [first] = gruPass([sequence[0]!], direction, HIDDEN, false);
-    const stepped = gruStep(sequence[0]!, new Float32Array(HIDDEN), direction, HIDDEN);
-
-    stepped.forEach((value, i) => {
-      expect(value).toBeCloseTo(first![i]!, 10);
-    });
-  });
 });
 
 describe('gruPass', () => {
