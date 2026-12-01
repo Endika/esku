@@ -84,11 +84,11 @@ describe('diagnosticsRows', () => {
   });
 
   it('names who blocked the last window, each veto differently', () => {
-    const labels = (['classifier', 'stabilizer', 'duplicate', 'abstention'] as const).map((veto) =>
+    const labels = (['classifier', 'stabilizer', 'abstention'] as const).map((veto) =>
       row(diagnosticsRows({ ...EMPTY_DIAGNOSTICS, lastVeto: veto }), 'Bloqueado por'),
     );
 
-    expect(new Set(labels).size).toBe(4);
+    expect(new Set(labels).size).toBe(3);
     expect(labels.every((label) => label !== '')).toBe(true);
     expect(row(diagnosticsRows(EMPTY_DIAGNOSTICS), 'Bloqueado por')).toBe('—');
   });
