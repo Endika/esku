@@ -18,9 +18,11 @@ jobs:
     # stops that check from ever reporting and blocks every merge. Change both together.
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v7
         with:
@@ -40,6 +42,22 @@ jobs:
 
       - name: Test
         run: npm run test:run
+
+      - name: Mutation targets
+        if: github.event_name == 'pull_request'
+        id: targets
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: echo "files=$(scripts/mutation-targets.sh "$BASE")" >> "$GITHUB_OUTPUT"
+
+      - name: Mutation test the changed logic
+        if: github.event_name == 'pull_request' && steps.targets.outputs.files != ''
+        timeout-minutes: 30
+        env:
+          FILES: ${{ steps.targets.outputs.files }}
+        run: |
+          npm i --no-save @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1
+          npx stryker run --mutate "$FILES"
 
       - name: Build
         run: npm run build
