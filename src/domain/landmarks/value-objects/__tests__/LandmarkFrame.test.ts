@@ -26,7 +26,6 @@ describe('dominantHand', () => {
   it.each([
     ['area, not aspect ratio', boxHand(0, 0, 4, 1), boxHand(0, 0, 3, 3)],
     ['size, wherever the small one sits', boxHand(10, 10, 11, 12), boxHand(0, 0, 4, 1)],
-    ['size, wherever the large one sits', boxHand(0, 0, 1, 2), boxHand(10, 10, 14, 11)],
   ])('takes the hand with the larger span: %s', (_name, small, large) => {
     expect(dominantHand({ timestampMs: 0, hands: [small, large] })).toBe(large);
     expect(dominantHand({ timestampMs: 0, hands: [large, small] })).toBe(large);

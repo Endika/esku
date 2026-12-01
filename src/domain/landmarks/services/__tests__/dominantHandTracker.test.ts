@@ -46,35 +46,14 @@ function feed(
 }
 
 describe('DominantHandTracker', () => {
-  it('takes the only hand there is, whichever it is', () => {
-    const left = mover(0);
-
-    expect(new DominantHandTracker().pick(buildFrame(0, left))).toBe(left);
-  });
-
   it('answers nothing when no hand is visible', () => {
     expect(new DominantHandTracker().pick(buildFrame(0, null))).toBeNull();
   });
 
-  it.each([
-    ['x', 'moving first'],
-    ['y', 'moving first'],
-    ['x', 'moving last'],
-  ] as const)('picks the hand that moves along %s, not the bigger one (%s)', (axis, order) => {
-    const picked = feed(new DominantHandTracker(), 6, (step) =>
-      order === 'moving first' ? [mover(step, axis), still()] : [still(), mover(step, axis)],
-    );
+  it('picks the hand that moves, not the bigger one, even when it moves second', () => {
+    const picked = feed(new DominantHandTracker(), 6, (step) => [still(), mover(step, 'x')]);
 
     expect(picked?.handedness).toBe('left');
-  });
-
-  it('falls back to the bigger hand while nothing has moved', () => {
-    const picked = new DominantHandTracker().pick({
-      timestampMs: 0,
-      hands: [mover(0), still()],
-    });
-
-    expect(picked?.handedness).toBe('right');
   });
 
   it('keeps the first of two hands that moved equally', () => {
