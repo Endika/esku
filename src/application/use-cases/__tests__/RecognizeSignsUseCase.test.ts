@@ -391,6 +391,23 @@ describe('RecognizeSignsUseCase', () => {
       expect(recognize.isCapturing).toBe(false);
     });
 
+    it('rejects the capture it replaces, so only one is ever waiting', async () => {
+      await recognize.start(() => {});
+      const first = recognize.captureWindow();
+      recognize.captureWindow();
+
+      await expect(first).rejects.toBeInstanceOf(CaptureCancelledError);
+    });
+
+    it('rejects the pending capture when the camera stops', async () => {
+      await recognize.start(() => {});
+      const capture = recognize.captureWindow();
+
+      recognize.stop();
+
+      await expect(capture).rejects.toBeInstanceOf(CaptureCancelledError);
+    });
+
     it('hands over the next completed sign and transcribes nothing meanwhile', async () => {
       const { all } = await startListening();
       const capture = recognize.captureWindow();
