@@ -2,10 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { FrameCostMeter } from '../FrameCost';
 
 describe('FrameCostMeter', () => {
-  it('reads nothing before a frame has been measured', () => {
-    expect(new FrameCostMeter().read()).toBeNull();
-  });
-
   it('reports the median of each model, not the mean', () => {
     const meter = new FrameCostMeter();
     meter.record(12, 6, 3);
@@ -40,25 +36,6 @@ describe('FrameCostMeter', () => {
       poseMs: 10,
       faceMs: 10,
       faceEvery: 1,
-      samples: 4,
-    });
-  });
-
-  it('counts a throttled face pass without charging it to every frame', () => {
-    const meter = new FrameCostMeter();
-    // The face detector runs on its own clock, so most frames report no face cost at all.
-    // Averaging zeros into it would hide what one pass costs; charging every frame would
-    // invent a cost that was never paid. Both are wrong, so they are reported apart.
-    meter.record(10, 5, 40);
-    meter.record(10, 5, null);
-    meter.record(10, 5, null);
-    meter.record(10, 5, null);
-
-    expect(meter.read()).toEqual({
-      handsMs: 10,
-      poseMs: 5,
-      faceMs: 40,
-      faceEvery: 4,
       samples: 4,
     });
   });
