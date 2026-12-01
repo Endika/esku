@@ -8,18 +8,16 @@ import {
   type AlphabetManifest,
   CtcAlphabetClassifier,
 } from '@infrastructure/recognition/CtcAlphabetClassifier';
-import { HandshapeAlphabetClassifier } from '@infrastructure/recognition/HandshapeAlphabetClassifier';
-import { LSE_ALPHABET, UNSUPPORTED_LETTERS } from '@infrastructure/recognition/packs/lseAlphabet';
 import { expect, it } from 'vitest';
 import { editOps, type SpellStep, spell } from './spelling';
 
 /**
- * What `HandshapeAlphabetClassifier` actually spells, on real continuous fingerspelling.
+ * What the shipped alphabet engine actually spells, on real continuous fingerspelling.
  *
- * It is the only engine the README advertises without a number. This runs the shipped
- * TypeScript — the table, the geometry and the stabiliser, unmodified — over LSE-FS-UVigo's
- * held-out split, because a Python reimplementation would measure the reimplementation, and
- * this repository has already been bitten twice by exactly that.
+ * This runs the shipped TypeScript (the CTC head, the geometry and the stabiliser, unmodified)
+ * over LSE-FS-UVigo's held-out split, because a Python reimplementation would measure the
+ * reimplementation, and this repository has already been bitten twice by exactly that. The
+ * handshape table it replaced is gone; its figures stay in tools/train/README.md.
  *
  * Not part of `npm test`: it needs a corpus that is not in the repository and never will be.
  *
@@ -65,12 +63,7 @@ function percentile(sorted: readonly number[], fraction: number): number {
 
 const MODELS = path.resolve(import.meta.dirname, '..', '..', 'public', 'models');
 
-/**
- * Both engines, scored the same way in one pass, each driven exactly as its own app version
- * drove it. The table needed three agreeing frames to damp its flicker; the CTC head spikes
- * and needs one. Measuring both under one rule would flatter whichever the rule was chosen
- * for, so each carries its own — what is held fixed is the corpus and the scoring.
- */
+/** Driven exactly as the app drives it: one agreeing frame, released when blank wins. */
 async function engines() {
   const ctc = new CtcAlphabetClassifier();
   const manifest = JSON.parse(
@@ -82,15 +75,6 @@ async function engines() {
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
   );
   return [
-    {
-      name: 'tabla geometrica  (lo que se publicaba)',
-      classifier: new HandshapeAlphabetClassifier() as ISignClassifier,
-      stabilizer: () => new CandidateStabilizer(3, 0.6),
-      releaseOnAbstain: false,
-      letters: new Set(LSE_ALPHABET.map((t) => t.letter.toUpperCase())),
-      silence: 'sin candidato sobre el umbral',
-      reset: () => {},
-    },
     {
       name: 'GRU + CTC         (lo que se publica ahora)',
       classifier: ctc as ISignClassifier,
@@ -207,7 +191,7 @@ it('spells LSE-FS-UVigo with the shipped alphabet engine', async () => {
 
     say('3. DONDE SE PIERDE  (cada uno pide un arreglo distinto)');
     say(
-      `   sustituciones (la tabla)      : ${substitutions}  ` +
+      `   sustituciones (el modelo)     : ${substitutions}  ` +
         `${pct(substitutions, characters)}% de las letras`,
     );
     say(`   inserciones (el estabilizador): ${insertions}  ${pct(insertions, characters)}%`);
@@ -238,7 +222,6 @@ it('spells LSE-FS-UVigo with the shipped alphabet engine', async () => {
       `   letras que conoce (${supported.size})       : ` +
         `${[...supported].sort().join(' ').toLowerCase()}`,
     );
-    say(`   declaradas no soportadas     : ${UNSUPPORTED_LETTERS.join(' ')}`);
     const ranking = [...missing.entries()].sort((a, b) => b[1] - a[1]);
     say('   letras del test que no conoce, por palabras afectadas:');
     for (const [letter, count] of ranking) {
@@ -284,10 +267,6 @@ it('spells LSE-FS-UVigo with the shipped alphabet engine', async () => {
   say('  RESUMEN                          exactas    CER  escritas  acierto');
   say('==============================================================================');
   for (const row of summary) say(`  ${row}`);
-  say('');
-  say('El criterio fijado antes de medir: el motor nuevo sustituye a la tabla solo si supera');
-  say('ambas columnas de la derecha — mas letras escritas y al menos el mismo acierto entre');
-  say('ellas. Si no, se publica el negativo y la tabla se queda.');
 });
 
 /** Letters the engine actually committed to: matches plus the ones it got wrong. */

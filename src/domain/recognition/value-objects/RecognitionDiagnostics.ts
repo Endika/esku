@@ -23,7 +23,7 @@ export interface RawScore {
  * different numbers, which is exactly the confusion this distinguishes. `abstention` is not a
  * floor at all: the model's own "nobody is signing" class won, which is an answer, not a miss.
  */
-export type WindowVeto = 'classifier' | 'stabilizer' | 'duplicate' | 'abstention';
+export type WindowVeto = 'classifier' | 'stabilizer' | 'abstention';
 
 export interface SignatureBlock {
   /** 0..1 of the 16 sampled frames where this part contributed nothing at all. */
