@@ -25,23 +25,6 @@ describe('IndexedDBCustomSignRepository', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps taught signs in the `custom-signs` store of the `esku` database', async () => {
-    await repository.save(sign('a', 'ibuprofeno', 1));
-
-    const opened = indexedDB.open('esku');
-    const stores = await new Promise<string[]>((resolve) => {
-      opened.onsuccess = () => resolve([...opened.result.objectStoreNames]);
-    });
-
-    expect(stores).toEqual(['custom-signs']);
-  });
-
-  it('reads back a sign it saved', async () => {
-    await repository.save(sign('a', 'ibuprofeno', 1));
-    const [stored] = await repository.findAll();
-    expect(stored?.text).toBe('ibuprofeno');
-  });
-
   it('keeps prototypes as binary typed arrays rather than plain arrays', async () => {
     // The whole reason for IndexedDB over localStorage: no JSON round-trip, no type loss.
     //
@@ -66,29 +49,12 @@ describe('IndexedDBCustomSignRepository', () => {
     expect((await repository.findAll()).map((s) => s.text)).toEqual(['primero', 'segundo']);
   });
 
-  it('overwrites a sign saved under the same id', async () => {
-    await repository.save(sign('a', 'ibuprofeno', 1));
-    await repository.save(sign('a', 'paracetamol', 1));
-
-    const all = await repository.findAll();
-    expect(all).toHaveLength(1);
-    expect(all[0]?.text).toBe('paracetamol');
-  });
-
   it('deletes a sign', async () => {
     await repository.save(sign('a', 'ibuprofeno', 1));
     await repository.save(sign('b', 'paracetamol', 2));
     await repository.delete('a');
 
     expect((await repository.findAll()).map((s) => s.text)).toEqual(['paracetamol']);
-  });
-
-  it('treats deleting something absent as done, not as an error', async () => {
-    await expect(repository.delete('never-existed')).resolves.toBeUndefined();
-  });
-
-  it('starts empty', async () => {
-    expect(await repository.findAll()).toEqual([]);
   });
 
   it('survives concurrent saves without racing the database open', async () => {

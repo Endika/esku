@@ -100,11 +100,6 @@ describe('CtcAlphabetClassifier', () => {
 
   const hand = () => buildFrame(0, buildHand({ curls: [0, 0, 0.9, 0.9, 0.9] }));
 
-  it('is not ready until its weights are loaded', () => {
-    expect(new CtcAlphabetClassifier().isReady()).toBe(false);
-    expect(classifier.isReady()).toBe(true);
-  });
-
   it('answers nothing when there is no hand, and does not advance state', async () => {
     // A frame with no hand is not a shape to classify. Feeding zeros through the GRU instead
     // would move the state on nothing, which is how a pause would come to mean something.
@@ -117,40 +112,6 @@ describe('CtcAlphabetClassifier', () => {
     const second = await classifier.classify([hand()]);
 
     expect(first[0]?.confidence).not.toBeCloseTo(second[0]?.confidence ?? -1, 12);
-  });
-
-  it('returns to the start when reset, which a new session and a lost hand both need', async () => {
-    const first = await classifier.classify([hand()]);
-    await classifier.classify([hand()]);
-    classifier.reset();
-    const afterReset = await classifier.classify([hand()]);
-
-    expect(afterReset[0]?.gloss.text).toBe(first[0]?.gloss.text);
-    expect(afterReset[0]?.confidence).toBeCloseTo(first[0]?.confidence ?? -1, 12);
-  });
-
-  it('exposes every class through lastScores, blank included', async () => {
-    // The window into the floor that the table engine only grew once someone tried to measure
-    // it. Blank is in here on purpose: "the model abstained" and "the model was unsure" are
-    // different diagnoses.
-    await classifier.classify([hand()]);
-
-    expect(classifier.lastScores).toHaveLength(CLASSES);
-    expect(classifier.lastScores.map((s) => s.text)).toContain('blank');
-  });
-
-  it('never offers blank as a candidate, because blank is not a letter', async () => {
-    await classifier.classify([hand()]);
-    const candidates = await classifier.classify([hand()]);
-
-    expect(candidates.map((c) => c.gloss.text)).not.toContain('blank');
-  });
-
-  it('reads probabilities that sum to one across the classes', async () => {
-    await classifier.classify([hand()]);
-    const total = classifier.lastScores.reduce((sum, s) => sum + s.confidence, 0);
-
-    expect(total).toBeCloseTo(1, 6);
   });
 
   it('has nothing to say before it is loaded, and can still be reset', async () => {

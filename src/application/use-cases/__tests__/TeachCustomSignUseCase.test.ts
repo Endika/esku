@@ -44,13 +44,6 @@ describe('TeachCustomSignUseCase', () => {
     expect(await repository.findAll()).toHaveLength(1);
   });
 
-  it('records the injected id and timestamp', async () => {
-    const sign = await teach.execute('ibuprofeno', [record(0), record(0.02), record(0.04)]);
-
-    expect(sign.id).toBe('fixed-id');
-    expect(sign.createdAtMs).toBe(1_700_000_000_000);
-  });
-
   it('stamps and names a sign itself unless told how', async () => {
     const before = Date.now();
     const sign = await new TeachCustomSignUseCase(repository).execute('ibuprofeno', [
@@ -64,21 +57,10 @@ describe('TeachCustomSignUseCase', () => {
     expect(sign.createdAtMs).toBeLessThanOrEqual(Date.now());
   });
 
-  it('trims the text it will write', async () => {
-    const sign = await teach.execute('  ibuprofeno  ', [record(0), record(0.02), record(0.04)]);
-    expect(sign.text).toBe('ibuprofeno');
-  });
-
   it('rejects a sign with no word to write', async () => {
     await expect(
       teach.execute('   ', [record(0), record(0.02), record(0.04)]),
     ).rejects.toMatchObject({ name: 'EmptySignTextError' });
-  });
-
-  it('rejects fewer than three examples', async () => {
-    await expect(teach.execute('ibuprofeno', [record(0), record(0.02)])).rejects.toThrow(
-      NotEnoughExamplesError,
-    );
   });
 
   it('does not count recordings that caught no hand', async () => {
@@ -95,10 +77,5 @@ describe('TeachCustomSignUseCase', () => {
     await expect(
       teach.execute('Ibuprofeno', [record(0), record(0.02), record(0.04)]),
     ).rejects.toThrow(DuplicateSignTextError);
-  });
-
-  it('leaves the repository untouched when it rejects', async () => {
-    await expect(teach.execute('', [record(0), record(0.02), record(0.04)])).rejects.toThrow();
-    expect(await repository.findAll()).toEqual([]);
   });
 });

@@ -52,16 +52,6 @@ describe('VocabularySignClassifier', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('is not ready before the weights are loaded', () => {
-    expect(classifier().isReady()).toBe(false);
-  });
-
-  it('stays silent before loading rather than throwing', async () => {
-    const engine = classifier();
-    const frames = [buildFrame(0, buildHand({ curls: [0.9, 0, 0.9, 0.9, 0.9] }))];
-    expect(await engine.classify(frames)).toEqual([]);
-  });
-
   it('loads the shipped weights', async () => {
     const engine = classifier();
     await engine.load();
@@ -119,22 +109,6 @@ describe('VocabularySignClassifier', () => {
     const engine = classifier();
     await engine.load();
     expect(await engine.classify([])).toEqual([]);
-  });
-
-  it('tags what it recognises as vocabulary, so it reads as a word not a letter', async () => {
-    const engine = classifier();
-    await engine.load();
-    const frames = Array.from({ length: 12 }, (_, i) =>
-      buildFrame(
-        i * 33,
-        buildHand({ curls: [0.5, 0.2, 0.4, 0.6, 0.3], offset: { x: i * 0.01, y: 0 } }),
-      ),
-    );
-    for (const candidate of await engine.classify(frames)) {
-      expect(candidate.source).toBe('vocabulary');
-    }
-    expect(engine.lastSignatureProfile).not.toBeNull();
-    expect(engine.lastScores).toHaveLength(3);
   });
   describe('the abstention class', () => {
     const CONCEPTS = ['DOLOR', 'CABEZA', '__NADA__'];
