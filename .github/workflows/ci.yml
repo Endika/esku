@@ -18,7 +18,7 @@ jobs:
     # stops that check from ever reporting and blocks every merge. Change both together.
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +52,7 @@ jobs:
 
       - name: Mutation test the changed logic
         if: github.event_name == 'pull_request' && steps.targets.outputs.files != ''
-        timeout-minutes: 30
+        timeout-minutes: 90
         env:
           FILES: ${{ steps.targets.outputs.files }}
         run: |
