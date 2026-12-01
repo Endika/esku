@@ -26,6 +26,7 @@ import {
   relu,
   softmax,
 } from './gru';
+import { MAX_CANDIDATES } from './limits';
 import { fetchModel, requireTensor, sliceTensors } from './modelFiles';
 
 /**
@@ -37,8 +38,6 @@ import { fetchModel, requireTensor, sliceTensors } from './modelFiles';
  * model had seen co-articulation.
  */
 const MIN_CONFIDENCE = 0.3;
-
-const MAX_CANDIDATES = 3;
 
 /** How the abstention reads in the diagnostics panel; `__nada__` is not for human eyes. */
 const ABSTENTION_TEXT = 'sin signo';
@@ -69,23 +68,32 @@ export interface VocabularyManifest {
  */
 export class AbstentionUndeclaredError extends Error {
   constructor(concepts: readonly string[]) {
+    // Stryker disable StringLiteral: wording
     super(
       `The model lists reserved concepts (${concepts.join(', ')}) without declaring one as ` +
         'abstentionConcept, so a class meaning "nobody is signing" would be written as a word.',
     );
+    // Stryker restore StringLiteral
     this.name = 'AbstentionUndeclaredError';
   }
 }
 
 export class SignatureLayoutMismatchError extends Error {
   constructor(expected: number, actual: number) {
+    // Stryker disable StringLiteral: wording
     super(
       `Model expects a ${expected}-float signature but this build produces ${actual}. ` +
         'src/domain/recognition/services/vocabularySignature.ts and ' +
         'tools/train/vocabulary_features.py have drifted apart.',
     );
+    // Stryker restore StringLiteral
     this.name = 'SignatureLayoutMismatchError';
   }
+}
+
+interface Model {
+  readonly manifest: VocabularyManifest;
+  readonly tensors: ReadonlyMap<string, Float32Array>;
 }
 
 /**
@@ -98,11 +106,11 @@ export class SignatureLayoutMismatchError extends Error {
  * wrote them.
  */
 export class VocabularySignClassifier implements ISignClassifier {
+  // Stryker disable next-line StringLiteral: a label the interface asks for and nothing reads
   readonly id = 'lse-vocabulary';
   readonly granularity = 'window' as const;
 
-  private manifest: VocabularyManifest | null = null;
-  private tensors: Map<string, Float32Array> | null = null;
+  private model: Model | null = null;
   private rawTop: readonly RawScore[] = [];
   private profile: SignatureProfile | null = null;
   private abstained = false;
@@ -128,15 +136,17 @@ export class VocabularySignClassifier implements ISignClassifier {
   }
 
   isReady(): boolean {
-    return this.tensors !== null;
+    return this.model !== null;
   }
 
   get accuracy(): { top1: number; top3: number } | null {
-    return this.manifest ? { top1: this.manifest.testTop1, top3: this.manifest.testTop3 } : null;
+    return this.model
+      ? { top1: this.model.manifest.testTop1, top3: this.model.manifest.testTop3 }
+      : null;
   }
 
   async load(): Promise<void> {
-    if (this.tensors) return;
+    if (this.model) return;
 
     const [manifest, blob] = await fetchModel<VocabularyManifest>(
       this.manifestUrl,
@@ -154,23 +164,23 @@ export class VocabularySignClassifier implements ISignClassifier {
     );
     if (undeclared.length > 0) throw new AbstentionUndeclaredError(undeclared);
 
-    const tensors = sliceTensors(manifest.order, manifest.shapes, blob);
-    for (const name of requiredTensors(manifest.layers)) requireTensor(tensors, name);
-
-    this.manifest = manifest;
-    this.tensors = tensors;
+    const model = { manifest, tensors: sliceTensors(manifest.order, manifest.shapes, blob) };
+    // A dry run reads every tensor the network needs, so a file missing one fails here and
+    // not on the first sign a user makes.
+    this.forward(new Float32Array(manifest.signatureLength), model);
+    this.model = model;
   }
 
   async classify(window: readonly LandmarkFrame[]): Promise<readonly SignCandidate[]> {
-    const manifest = this.manifest;
-    const tensors = this.tensors;
-    if (!manifest || !tensors || window.length === 0) return [];
+    const model = this.model;
+    if (!model || window.length === 0) return [];
+    const abstention = model.manifest.abstentionConcept;
 
     const signature = vocabularySignature(window);
     this.profile = profileSignature(signature);
-    const probabilities = softmax(this.forward(signature, manifest, tensors));
+    const probabilities = softmax(this.forward(signature, model));
 
-    const scored = manifest.concepts
+    const scored = model.manifest.concepts
       .map((concept, i) => ({
         gloss: createGloss(concept),
         confidence: probabilities[i] ?? 0,
@@ -182,7 +192,7 @@ export class VocabularySignClassifier implements ISignClassifier {
     // classified both leave `classify` empty, and they need opposite fixes. The abstention is
     // kept here too, because it is the only place the choice of silence is visible.
     this.rawTop = scored.slice(0, MAX_CANDIDATES).map(({ gloss, confidence }) => ({
-      text: this.isAbstention(gloss.id) ? ABSTENTION_TEXT : gloss.text,
+      text: gloss.id === abstention ? ABSTENTION_TEXT : gloss.text,
       confidence,
     }));
 
@@ -190,29 +200,24 @@ export class VocabularySignClassifier implements ISignClassifier {
     // runner-up, which would contradict the answer the model just gave. Measured on held-out
     // signers, this alone takes words written into pauses from 27.5% to 10.9% of the windows
     // that land there, with continuous recall unmoved at 38.1%.
-    this.abstained = scored.length > 0 && this.isAbstention(scored[0]!.gloss.id);
+    // Stryker disable next-line OptionalChaining: a manifest with no concepts has no classes to score
+    this.abstained = scored[0]?.gloss.id === abstention;
     if (this.abstained) return [];
 
-    return scored
-      .filter(({ gloss }) => !this.isAbstention(gloss.id))
-      .slice(0, MAX_CANDIDATES)
-      .filter(({ confidence }) => confidence >= MIN_CONFIDENCE);
+    // Three at most without slicing: a fourth would need 0.3 of a probability mass that three
+    // others already hold above it.
+    return scored.filter(
+      // Stryker disable next-line EqualityOperator: a float32 probability is never exactly 0.3
+      ({ gloss, confidence }) => gloss.id !== abstention && confidence >= MIN_CONFIDENCE,
+    );
   }
 
-  private isAbstention(label: string): boolean {
-    return this.manifest?.abstentionConcept === label;
-  }
-
-  private forward(
-    signature: Float32Array,
-    manifest: VocabularyManifest,
-    tensors: Map<string, Float32Array>,
-  ): Float32Array {
+  private forward(signature: Float32Array, { manifest, tensors }: Model): Float32Array {
     const width = manifest.signatureLength / manifest.frames;
-    const get = (name: string) => tensors.get(name)!;
+    const get = (name: string) => requireTensor(tensors, name);
     const shaped = (name: string): Matrix => {
-      const [rows, cols] = manifest.shapes[name] ?? [0, 0];
-      return matrix(rows ?? 0, cols ?? 0, get(name));
+      const shape = manifest.shapes[name]!;
+      return matrix(shape[0]!, shape[1]!, get(name));
     };
 
     let sequence: Float32Array[] = [];
@@ -244,17 +249,4 @@ export class VocabularySignClassifier implements ISignClassifier {
     const hiddenLayer = relu(affine(shaped('head.0.weight'), pooled, get('head.0.bias')));
     return affine(shaped('head.3.weight'), hiddenLayer, get('head.3.bias'));
   }
-}
-
-function requiredTensors(layers: number): string[] {
-  const names = ['norm.weight', 'norm.bias'];
-  for (let layer = 0; layer < layers; layer += 1) {
-    for (const suffix of ['', '_reverse']) {
-      for (const kind of ['weight_ih', 'weight_hh', 'bias_ih', 'bias_hh']) {
-        names.push(`gru.${kind}_l${layer}${suffix}`);
-      }
-    }
-  }
-  names.push('head.0.weight', 'head.0.bias', 'head.3.weight', 'head.3.bias');
-  return names;
 }

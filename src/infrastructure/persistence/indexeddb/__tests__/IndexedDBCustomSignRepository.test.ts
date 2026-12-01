@@ -1,6 +1,6 @@
 import type { CustomSign } from '@domain/recognition/entities/CustomSign';
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IndexedDBCustomSignRepository } from '../IndexedDBCustomSignRepository';
 
 function sign(id: string, text: string, createdAtMs: number): CustomSign {
@@ -19,6 +19,21 @@ describe('IndexedDBCustomSignRepository', () => {
     // A fresh factory per test, so one test's signs cannot leak into the next.
     globalThis.indexedDB = new IDBFactory();
     repository = new IndexedDBCustomSignRepository();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps taught signs in the `custom-signs` store of the `esku` database', async () => {
+    await repository.save(sign('a', 'ibuprofeno', 1));
+
+    const opened = indexedDB.open('esku');
+    const stores = await new Promise<string[]>((resolve) => {
+      opened.onsuccess = () => resolve([...opened.result.objectStoreNames]);
+    });
+
+    expect(stores).toEqual(['custom-signs']);
   });
 
   it('reads back a sign it saved', async () => {
@@ -45,8 +60,8 @@ describe('IndexedDBCustomSignRepository', () => {
   });
 
   it('returns signs oldest first', async () => {
-    await repository.save(sign('b', 'segundo', 200));
-    await repository.save(sign('a', 'primero', 100));
+    await repository.save(sign('a', 'segundo', 200));
+    await repository.save(sign('z', 'primero', 100));
 
     expect((await repository.findAll()).map((s) => s.text)).toEqual(['primero', 'segundo']);
   });
@@ -86,5 +101,46 @@ describe('IndexedDBCustomSignRepository', () => {
     ]);
 
     expect(await repository.findAll()).toHaveLength(3);
+  });
+
+  it('rejects when the database cannot be opened', async () => {
+    const refusal = new Error('blocked');
+    globalThis.indexedDB = {
+      open: () => {
+        const request = { error: refusal } as IDBOpenDBRequest;
+        queueMicrotask(() => request.onerror?.(new Event('error')));
+        return request;
+      },
+    } as unknown as IDBFactory;
+
+    await expect(new IndexedDBCustomSignRepository().findAll()).rejects.toBe(refusal);
+  });
+
+  it('rejects, rather than hanging, when the transaction aborts', async () => {
+    await repository.findAll();
+    const opened = indexedDB.open('esku');
+    const database = await new Promise<IDBDatabase>((resolve) => {
+      opened.onsuccess = () => resolve(opened.result);
+    });
+    const storeType = Object.getPrototypeOf(
+      database.transaction('custom-signs').objectStore('custom-signs'),
+    ) as IDBObjectStore;
+    const put = storeType.put;
+    vi.spyOn(storeType, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key);
+      this.transaction.abort();
+      return request;
+    });
+    const timedOut = new Promise((resolve) => setTimeout(() => resolve('hung'), 200));
+
+    const outcome = await Promise.race([
+      repository.save(sign('a', 'ibuprofeno', 1)).then(
+        () => 'saved',
+        () => 'rejected',
+      ),
+      timedOut,
+    ]);
+
+    expect(outcome).toBe('rejected');
   });
 });

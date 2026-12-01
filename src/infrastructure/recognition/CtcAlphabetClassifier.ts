@@ -2,12 +2,10 @@ import { DominantHandTracker } from '@domain/landmarks/services/dominantHandTrac
 import { normalizeHand } from '@domain/landmarks/services/normalizeHand';
 import type { LandmarkFrame } from '@domain/landmarks/value-objects/LandmarkFrame';
 import type { ISignClassifier } from '@domain/recognition/services/ISignClassifier';
-import {
-  byConfidenceDescending,
-  type SignCandidate,
-} from '@domain/recognition/value-objects/Gloss';
+import type { SignCandidate } from '@domain/recognition/value-objects/Gloss';
 import type { RawScore } from '@domain/recognition/value-objects/RecognitionDiagnostics';
-import { type GruDirection, gruStep, matrix } from './gru';
+import { affine, type GruDirection, gruStep, type Matrix, matrix, softmax } from './gru';
+import { MAX_CANDIDATES } from './limits';
 import { fetchModel, requireTensor, sliceTensors } from './modelFiles';
 
 /** What `lsefs_train.py --export` writes beside the weights. */
@@ -21,8 +19,6 @@ export interface AlphabetManifest {
   readonly order: readonly string[];
   readonly shapes: Readonly<Record<string, readonly number[]>>;
 }
-
-const MAX_CANDIDATES = 3;
 
 /**
  * Letters the reader should not trust, for either of two reasons.
@@ -38,13 +34,24 @@ const MAX_CANDIDATES = 3;
  * and re-derive it from block 7 of `tools/bench/alphabet.bench.ts` rather than copying it
  * forward — the previous weights had Q and X in this list and they are now 55% and 79%.
  */
+// Stryker disable StringLiteral,ArrayDeclaration: data shown to the user, no logic reads it
 export const WEAK_LETTERS = ['j', 'k', 'ñ', 'v', 'w', 'y', 'z'];
+// Stryker restore StringLiteral,ArrayDeclaration
 
 export class AlphabetLayoutMismatchError extends Error {
   constructor(declared: number, expected: number) {
+    // Stryker disable next-line StringLiteral: wording
     super(`The alphabet model expects ${declared} inputs per frame, the app builds ${expected}`);
     this.name = 'AlphabetLayoutMismatchError';
   }
+}
+
+interface Network {
+  readonly manifest: AlphabetManifest;
+  readonly layers: readonly GruDirection[];
+  readonly head: Matrix;
+  readonly bias: Float32Array;
+  state: Float32Array[];
 }
 
 /** 21 normalised points, and deliberately not the wrist's position: a letter is a letter anywhere. */
@@ -67,13 +74,11 @@ const FRAME_INPUTS = 63;
  * The forward pass shares `gruStep` with the vocabulary engine rather than reimplementing it.
  */
 export class CtcAlphabetClassifier implements ISignClassifier {
+  // Stryker disable next-line StringLiteral: a label the interface asks for and nothing reads
   readonly id = 'lse-alphabet-ctc';
   readonly granularity = 'frame' as const;
 
-  #manifest: AlphabetManifest | null = null;
-  #layers: GruDirection[] = [];
-  #head: { weight: Float32Array; bias: Float32Array } | null = null;
-  #state: Float32Array[] = [];
+  #network: Network | null = null;
   readonly #hand = new DominantHandTracker();
   #scores: readonly RawScore[] = [];
 
@@ -83,11 +88,11 @@ export class CtcAlphabetClassifier implements ISignClassifier {
   ) {}
 
   isReady(): boolean {
-    return this.#manifest !== null;
+    return this.#network !== null;
   }
 
   async load(): Promise<void> {
-    if (this.#manifest) return;
+    if (this.#network) return;
     const [manifest, blob] = await fetchModel<AlphabetManifest>(this.manifestUrl, this.weightsUrl);
     await this.loadFrom(manifest, blob);
   }
@@ -104,7 +109,7 @@ export class CtcAlphabetClassifier implements ISignClassifier {
     const get = (name: string) => requireTensor(tensors, name);
 
     const gates = 3 * manifest.hidden;
-    this.#layers = Array.from({ length: manifest.layers }, (_, layer) => {
+    const layers = Array.from({ length: manifest.layers }, (_, layer) => {
       const inputs = layer === 0 ? manifest.inputs : manifest.hidden;
       return {
         weightIh: matrix(gates, inputs, get(`gru.weight_ih_l${layer}`)),
@@ -113,15 +118,23 @@ export class CtcAlphabetClassifier implements ISignClassifier {
         biasHh: get(`gru.bias_hh_l${layer}`),
       };
     });
-    this.#head = { weight: get('head.weight'), bias: get('head.bias') };
-    this.#manifest = manifest;
+    this.#network = {
+      manifest,
+      layers,
+      head: matrix(manifest.classes, manifest.hidden, get('head.weight')),
+      bias: get('head.bias'),
+      // Stryker disable next-line ArrayDeclaration: replaced by the reset() just below
+      state: [],
+    };
     this.reset();
   }
 
   /** Clear the hidden state. Call on a new session, and when the hand leaves frame. */
   reset(): void {
-    const hidden = this.#manifest?.hidden ?? 0;
-    this.#state = this.#layers.map(() => new Float32Array(hidden));
+    const network = this.#network;
+    if (network) {
+      network.state = network.layers.map(() => new Float32Array(network.manifest.hidden));
+    }
     this.#scores = [];
     // The hand history goes too: which hand was signing before a pause says nothing about
     // which is signing after it, and a stale score would pick the wrong one for several frames.
@@ -133,9 +146,9 @@ export class CtcAlphabetClassifier implements ISignClassifier {
   }
 
   async classify(window: readonly LandmarkFrame[]): Promise<readonly SignCandidate[]> {
-    const manifest = this.#manifest;
-    const head = this.#head;
-    if (!manifest || !head) return [];
+    const network = this.#network;
+    if (!network) return [];
+    const { manifest, layers, head, bias, state } = network;
 
     const frame = window.at(-1);
     const hand = frame ? this.#hand.pick(frame) : null;
@@ -153,13 +166,12 @@ export class CtcAlphabetClassifier implements ISignClassifier {
       signal[i * 3 + 2] = point.z;
     });
 
-    this.#layers.forEach((layer, i) => {
-      const next = gruStep(signal, this.#state[i]!, layer, manifest.hidden);
-      this.#state[i] = next;
-      signal = next;
+    layers.forEach((layer, i) => {
+      signal = gruStep(signal, state[i]!, layer, manifest.hidden);
+      state[i] = signal;
     });
 
-    const probabilities = softmax(affine(head.weight, signal, head.bias, manifest.classes));
+    const probabilities = softmax(affine(head, signal, bias));
     this.#scores = Array.from(probabilities, (confidence, i) => ({
       text: i === manifest.blank ? 'blank' : (manifest.letters[i - 1] ?? '?'),
       confidence,
@@ -168,6 +180,7 @@ export class CtcAlphabetClassifier implements ISignClassifier {
     // Blank winning is an answer, not an absence of one: the model is saying this frame is
     // between letters. Offering the runner-up here would throw away the one thing a trained
     // abstention buys over a handshape table.
+    // Stryker disable next-line OptionalChaining: a manifest with no classes has no scores to read
     if (this.#scores[0]?.text === 'blank') return [];
 
     return this.#scores
@@ -177,36 +190,6 @@ export class CtcAlphabetClassifier implements ISignClassifier {
         gloss: { id: score.text, conceptId: score.text, text: score.text },
         confidence: score.confidence,
         source: 'alphabet' as const,
-      }))
-      .sort(byConfidenceDescending);
+      }));
   }
-}
-
-function affine(
-  weight: Float32Array,
-  input: Float32Array,
-  bias: Float32Array,
-  rows: number,
-): Float32Array {
-  const cols = input.length;
-  const out = new Float32Array(rows);
-  for (let r = 0; r < rows; r += 1) {
-    let sum = bias[r] ?? 0;
-    for (let c = 0; c < cols; c += 1) sum += (weight[r * cols + c] ?? 0) * (input[c] ?? 0);
-    out[r] = sum;
-  }
-  return out;
-}
-
-function softmax(logits: Float32Array): Float32Array {
-  let top = Number.NEGATIVE_INFINITY;
-  for (const value of logits) if (value > top) top = value;
-  const out = new Float32Array(logits.length);
-  let total = 0;
-  for (let i = 0; i < logits.length; i += 1) {
-    out[i] = Math.exp((logits[i] ?? 0) - top);
-    total += out[i]!;
-  }
-  for (let i = 0; i < out.length; i += 1) out[i] = (out[i] ?? 0) / total;
-  return out;
 }

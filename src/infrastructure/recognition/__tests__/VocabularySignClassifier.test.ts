@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VOCABULARY_SIGNATURE_LENGTH } from '@domain/recognition/services/vocabularySignature';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
 import { ModelFileError } from '../modelFiles';
 import { AbstentionUndeclaredError, VocabularySignClassifier } from '../VocabularySignClassifier';
@@ -18,14 +18,13 @@ const originalFetch = globalThis.fetch;
 
 /** `forward` is private; the parity check has to reach it to compare raw logits. */
 type Internals = {
-  forward(signature: Float32Array, manifest: unknown, tensors: unknown): Float32Array;
-  manifest: unknown;
-  tensors: unknown;
+  forward(signature: Float32Array, model: unknown): Float32Array;
+  model: unknown;
 };
 
 function logitsFor(engine: VocabularySignClassifier, input: number[]): Float32Array {
   const internals = engine as unknown as Internals;
-  return internals.forward(Float32Array.from(input), internals.manifest, internals.tensors);
+  return internals.forward(Float32Array.from(input), internals.model);
 }
 
 /** Serves the real shipped model files off disk — no stand-in weights, no stubbed maths. */
@@ -98,8 +97,22 @@ describe('VocabularySignClassifier', () => {
     expect(actual).toBe(expected);
   });
 
-  it('reads windows, so the segmenter decides when to ask it', () => {
-    expect(classifier().granularity).toBe('window');
+  it('has nothing to say before it has read anything', () => {
+    const engine = classifier();
+
+    expect(engine.lastScores).toEqual([]);
+    expect(engine.lastAbstained).toBe(false);
+    expect(engine.lastSignatureProfile).toBeNull();
+    expect(engine.accuracy).toBeNull();
+  });
+
+  it('fetches the model once however often it is asked to load', async () => {
+    const engine = classifier();
+    await engine.load();
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    await engine.load();
+
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('ignores an empty window', async () => {
@@ -120,6 +133,8 @@ describe('VocabularySignClassifier', () => {
     for (const candidate of await engine.classify(frames)) {
       expect(candidate.source).toBe('vocabulary');
     }
+    expect(engine.lastSignatureProfile).not.toBeNull();
+    expect(engine.lastScores).toHaveLength(3);
   });
   describe('the abstention class', () => {
     const CONCEPTS = ['DOLOR', 'CABEZA', '__NADA__'];
@@ -131,7 +146,11 @@ describe('VocabularySignClassifier', () => {
      * the logits *are* that bias: pass `Math.log(p)` and the softmax comes back as `p`. Real
      * arithmetic end to end with a chosen output — nothing about `forward` is stubbed out.
      */
-    function serveModel(probabilities: readonly number[], abstentionConcept: string | null): void {
+    function serveModel(
+      probabilities: readonly number[],
+      abstentionConcept: string | null,
+      concepts: readonly string[] = CONCEPTS,
+    ): void {
       const hidden = 1;
       const frames = 16;
       const gates = 3 * hidden;
@@ -151,8 +170,8 @@ describe('VocabularySignClassifier', () => {
       }
       shapes['head.0.weight'] = [2 * hidden, 2 * hidden];
       shapes['head.0.bias'] = [2 * hidden];
-      shapes['head.3.weight'] = [CONCEPTS.length, 2 * hidden];
-      shapes['head.3.bias'] = [CONCEPTS.length];
+      shapes['head.3.weight'] = [concepts.length, 2 * hidden];
+      shapes['head.3.bias'] = [concepts.length];
 
       const order = Object.keys(shapes);
       const total = order.reduce(
@@ -162,11 +181,11 @@ describe('VocabularySignClassifier', () => {
       const blob = new Float32Array(total);
       blob.set(
         probabilities.map((p) => Math.log(p)),
-        total - CONCEPTS.length,
+        total - concepts.length,
       );
 
       const manifest = {
-        concepts: CONCEPTS,
+        concepts,
         abstentionConcept,
         signatureLength: VOCABULARY_SIGNATURE_LENGTH,
         frames,
@@ -213,7 +232,7 @@ describe('VocabularySignClassifier', () => {
     });
 
     it('never offers the abstention as a word, even ranked under a real sign', async () => {
-      serveModel([0.6, 0.38, 0.02], '__NADA__');
+      serveModel([0.5, 0.01, 0.49], '__NADA__');
       const engine = classifier();
       await engine.load();
 
@@ -221,7 +240,7 @@ describe('VocabularySignClassifier', () => {
       const offered = candidates.map((candidate) => candidate.gloss.id);
 
       expect(offered).not.toContain('__NADA__');
-      expect(offered).toEqual(['DOLOR', 'CABEZA']);
+      expect(offered).toEqual(['DOLOR']);
       expect(engine.lastAbstained).toBe(false);
     });
 
@@ -238,9 +257,37 @@ describe('VocabularySignClassifier', () => {
     it('refuses a model carrying a reserved concept it does not declare', async () => {
       // This is how `__nada__` reached transcripts: the class arrived with the co-articulated
       // retrain and nothing on this side knew it was not a word.
-      serveModel([0.03, 0.02, 0.95], null);
+      serveModel([0.03, 0.02, 0.95], null, ['DOLOR', 'CABEZA', '__PAUSA']);
 
-      await expect(classifier().load()).rejects.toThrow(AbstentionUndeclaredError);
+      const load = classifier().load();
+
+      await expect(load).rejects.toBeInstanceOf(AbstentionUndeclaredError);
+      await expect(load).rejects.toMatchObject({ name: 'AbstentionUndeclaredError' });
+    });
+
+    it('leaves out whatever is under its own floor', async () => {
+      serveModel([0.7, 0.2, 0.1], '__NADA__');
+      const engine = classifier();
+      await engine.load();
+
+      const candidates = await engine.classify(oneWindow());
+
+      expect(candidates.map((candidate) => candidate.gloss.id)).toEqual(['DOLOR']);
+    });
+
+    it('shows the three best in the diagnostics, however many concepts there are', async () => {
+      serveModel([0.4, 0.3, 0.2, 0.06, 0.04], '__NADA__', [
+        'DOLOR',
+        'CABEZA',
+        'FIEBRE',
+        'TOS',
+        '__NADA__',
+      ]);
+      const engine = classifier();
+      await engine.load();
+      await engine.classify(oneWindow());
+
+      expect(engine.lastScores.map((score) => score.text)).toEqual(['dolor', 'cabeza', 'fiebre']);
     });
   });
 
@@ -264,6 +311,15 @@ describe('VocabularySignClassifier', () => {
           : ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(8) } as Response);
       }) as typeof fetch;
     }
+
+    it('refuses a model built for another signature layout', async () => {
+      const { manifest, weights } = shipped();
+      serve({ ...manifest, signatureLength: 10 }, weights);
+
+      await expect(classifier().load()).rejects.toMatchObject({
+        name: 'SignatureLayoutMismatchError',
+      });
+    });
 
     it('refuses weights cut short, as a half-finished download leaves them', async () => {
       const { manifest, weights } = shipped();

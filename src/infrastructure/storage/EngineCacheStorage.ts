@@ -93,6 +93,7 @@ export class EngineCacheStorage {
 
     for (const url of urls) {
       if (!(await cache.match(url))) {
+        // Stryker disable next-line ArrowFunction: null and undefined both mean "no response"
         const response = await fetch(url).catch(() => null);
         if (response?.ok) {
           await cache.put(url, response.clone());
@@ -153,6 +154,7 @@ async function sizeOf(response: Response): Promise<number> {
   } catch {
     // Some browsers refuse to clone an opaque response; the header is better than nothing.
     const declared = Number(response.headers.get('content-length'));
+    // Stryker disable next-line EqualityOperator: zero is returned either way
     return Number.isFinite(declared) && declared > 0 ? declared : 0;
   }
 }
