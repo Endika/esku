@@ -18,6 +18,7 @@ export interface ILandmarkSource {
 
 export class CameraUnavailableError extends Error {
   constructor(cause?: unknown) {
+    // Stryker disable next-line StringLiteral: message wording is not contract; the noise ignorer skips `super(...)`
     super('No camera available or permission denied');
     this.name = 'CameraUnavailableError';
     this.cause = cause;

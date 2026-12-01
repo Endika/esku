@@ -19,6 +19,7 @@ export const MIN_PROTOTYPES_PER_SIGN = 3;
 
 export class NotEnoughExamplesError extends Error {
   constructor(given: number) {
+    // Stryker disable next-line StringLiteral: message wording is not contract; the noise ignorer skips `super(...)`
     super(`A taught sign needs at least ${MIN_PROTOTYPES_PER_SIGN} examples, got ${given}`);
     this.name = 'NotEnoughExamplesError';
   }
@@ -26,6 +27,7 @@ export class NotEnoughExamplesError extends Error {
 
 export class DuplicateSignTextError extends Error {
   constructor(text: string) {
+    // Stryker disable next-line StringLiteral: message wording is not contract; the noise ignorer skips `super(...)`
     super(`A sign called "${text}" already exists`);
     this.name = 'DuplicateSignTextError';
   }

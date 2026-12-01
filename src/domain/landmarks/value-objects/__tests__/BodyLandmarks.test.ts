@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isVisible, neckSegment, PosePoint } from '../BodyLandmarks';
+import {
+  ARM_CONNECTIONS,
+  isVisible,
+  MIN_POSE_VISIBILITY,
+  neckSegment,
+  PosePoint,
+  TORSO_CONNECTIONS,
+} from '../BodyLandmarks';
 import type { Landmark } from '../Landmark';
 
 /** A pose where everything is confidently seen unless overridden. */
@@ -29,6 +36,10 @@ describe('isVisible', () => {
     expect(isVisible({ x: 0, y: 0, z: 0 })).toBe(true);
   });
 
+  it('accepts a landmark seen at exactly the threshold', () => {
+    expect(isVisible({ x: 0, y: 0, z: 0, visibility: MIN_POSE_VISIBILITY })).toBe(true);
+  });
+
   it('rejects a missing landmark', () => {
     expect(isVisible(undefined)).toBe(false);
   });
@@ -50,6 +61,20 @@ describe('neckSegment', () => {
     expect(segment?.[1].y).toBeGreaterThan(0.2);
   });
 
+  it('ends 60% of the way from the shoulders to the nose, in all three axes', () => {
+    const pose = buildPose({
+      [PosePoint.leftShoulder]: { x: 0.4, y: 0.6, z: 0.1 },
+      [PosePoint.rightShoulder]: { x: 0.6, y: 0.6, z: 0.3 },
+      [PosePoint.nose]: { x: 0.9, y: 0.2, z: -0.5 },
+    });
+    const [centre, chin] = neckSegment(pose)!;
+
+    expect(centre.z).toBeCloseTo(0.2, 6);
+    expect(chin.x).toBeCloseTo(0.74, 6);
+    expect(chin.y).toBeCloseTo(0.36, 6);
+    expect(chin.z).toBeCloseTo(-0.22, 6);
+  });
+
   it('is one segment, not a triangle across the chest', () => {
     // Drawing nose-to-each-shoulder was the obvious shortcut and looked nothing like a neck.
     const segment = neckSegment(buildPose());
@@ -68,5 +93,19 @@ describe('neckSegment', () => {
 
   it('declines on an empty pose rather than throwing', () => {
     expect(neckSegment([])).toBeNull();
+  });
+});
+
+describe('connections', () => {
+  it.each([
+    ['torso', TORSO_CONNECTIONS],
+    ['arms', ARM_CONNECTIONS],
+  ])('draw four distinct %s bones between real pose points', (_part, bones) => {
+    const known = Object.values(PosePoint);
+
+    expect(bones).toHaveLength(4);
+    expect(bones.every((bone) => bone.length === 2)).toBe(true);
+    expect(new Set(bones.map((bone) => bone.join('-'))).size).toBe(4);
+    expect(bones.flat().every((index) => known.includes(index as never))).toBe(true);
   });
 });

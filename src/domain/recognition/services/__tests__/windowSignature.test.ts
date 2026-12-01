@@ -1,6 +1,12 @@
+import { HAND_FEATURE_LENGTH, toFeatureVector } from '@domain/landmarks/services/normalizeHand';
 import { describe, expect, it } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
-import { SIGNATURE_LENGTH, similarity, windowSignature } from '../windowSignature';
+import {
+  SIGNATURE_FRAMES,
+  SIGNATURE_LENGTH,
+  similarity,
+  windowSignature,
+} from '../windowSignature';
 
 type Curls = [number, number, number, number, number];
 
@@ -101,12 +107,30 @@ describe('windowSignature', () => {
     expect(similarity(near, same)).toBeGreaterThan(0.99);
   });
 
-  it('keeps the two hands in separate slots', () => {
+  it('writes the right hand then the left, per frame, and nothing for an absent hand', () => {
     // A right-handed sign and its left-handed twin must not collide, or a two-handed sign
     // could never be told apart from a one-handed one.
-    const right = windowSignature(hold(POINT, 10, 'right'));
-    const left = windowSignature(hold(POINT, 10, 'left'));
-    expect(similarity(right, left)).toBeLessThan(0.99);
+    const right = buildHand({ curls: POINT, handedness: 'right' });
+    const left = buildHand({ curls: FIST, handedness: 'left' });
+    const frame = HAND_FEATURE_LENGTH * 2;
+    const zeros = new Float32Array(HAND_FEATURE_LENGTH);
+
+    const rightOnly = windowSignature([buildFrame(0, right)]);
+    const leftOnly = windowSignature([buildFrame(0, left)]);
+    const both = windowSignature([{ timestampMs: 0, hands: [left, right] }]);
+
+    for (let slot = 0; slot < SIGNATURE_FRAMES; slot += 1) {
+      const at = (hand: 0 | 1, signature: Float32Array) =>
+        signature
+          .subarray(slot * frame + hand * HAND_FEATURE_LENGTH)
+          .subarray(0, HAND_FEATURE_LENGTH);
+      expect(at(0, rightOnly)).toEqual(toFeatureVector(right));
+      expect(at(1, rightOnly)).toEqual(zeros);
+      expect(at(0, leftOnly)).toEqual(zeros);
+      expect(at(1, leftOnly)).toEqual(toFeatureVector(left));
+      expect(at(0, both)).toEqual(toFeatureVector(right));
+      expect(at(1, both)).toEqual(toFeatureVector(left));
+    }
   });
 });
 
@@ -117,7 +141,11 @@ describe('similarity', () => {
   });
 
   it('scores zero against a signature where nothing was tracked', () => {
-    expect(similarity(new Float32Array(SIGNATURE_LENGTH), windowSignature(hold(OPEN, 5)))).toBe(0);
+    const seen = windowSignature(hold(OPEN, 5));
+    const nothing = new Float32Array(SIGNATURE_LENGTH);
+
+    expect(similarity(nothing, seen)).toBe(0);
+    expect(similarity(seen, nothing)).toBe(0);
   });
 
   it('does not call two empty signatures a perfect match', () => {
@@ -128,6 +156,10 @@ describe('similarity', () => {
   });
 
   it('refuses to compare signatures of different lengths', () => {
-    expect(similarity(new Float32Array(4), new Float32Array(8))).toBe(0);
+    expect(similarity(new Float32Array(4).fill(1), new Float32Array(8).fill(1))).toBe(0);
+  });
+
+  it('answers zero for two empty vectors', () => {
+    expect(similarity(new Float32Array(0), new Float32Array(0))).toBe(0);
   });
 });

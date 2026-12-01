@@ -1,3 +1,4 @@
+import { createHandLandmarks, HandPoint } from '@domain/landmarks/value-objects/Landmark';
 import { describe, expect, it } from 'vitest';
 import { buildFrame, buildHand } from '@/test/handFixtures';
 import { DEFAULT_SEGMENTER_OPTIONS, SignSegmenter } from '../SignSegmenter';
@@ -83,9 +84,12 @@ function stillFrames(count: number, startAt = 0, atX = 0) {
 }
 
 describe('SignSegmenter', () => {
-  it('emits nothing while the hand is merely still', () => {
+  it('emits nothing while the hand is merely still, and never calls it signing', () => {
     const segmenter = new SignSegmenter(OPTIONS);
+
+    expect(segmenter.isActive).toBe(false);
     expect(run(segmenter, stillFrames(20))).toHaveLength(0);
+    expect(segmenter.isActive).toBe(false);
   });
 
   it('closes a window once movement is followed by stillness', () => {
@@ -116,12 +120,6 @@ describe('SignSegmenter', () => {
     const segmenter = new SignSegmenter(OPTIONS);
     const frames = [...movingFrames(8), buildFrame(300, null)];
     expect(run(segmenter, frames)).toHaveLength(1);
-  });
-
-  it('discards a twitch shorter than minFrames', () => {
-    const segmenter = new SignSegmenter({ ...OPTIONS, minFrames: 12 });
-    const frames = [...movingFrames(5), ...stillFrames(4, 5, 0.2)];
-    expect(run(segmenter, frames)).toHaveLength(0);
   });
 
   it('counts a discarded twitch, so silence can be told from never ending a sign', () => {
@@ -176,13 +174,6 @@ describe('SignSegmenter', () => {
     const frames = [...movingFrames(8), ...stillFrames(4, 8, 0.35)];
     const [window] = run(segmenter, frames);
     expect(spanMs(window)).toBeLessThan(OPTIONS.maxMs);
-  });
-
-  it('never grows a window past maxMs', () => {
-    const segmenter = new SignSegmenter({ ...OPTIONS, maxMs: 330 });
-    const frames = [...movingFrames(30), ...stillFrames(4, 30, 1.45)];
-    const [window] = run(segmenter, frames);
-    expect(spanMs(window)).toBeLessThan(330 + 33);
   });
 
   it('ignores an empty stream', () => {
@@ -272,5 +263,117 @@ describe('SignSegmenter', () => {
     const frames = pacedFrames([0.05, 0.05, 0.02, 0.05, 0.05, 0.05]);
 
     expect(run(segmenter, frames)).toHaveLength(0);
+  });
+
+  describe('thresholds', () => {
+    // A hand whose palm is exactly 0.5 wide and whose points all travel together, sampled
+    // every 250 ms, so a step of `rate / 8` is a speed of exactly `rate` palm widths per
+    // second and a threshold can be hit on the nose instead of approximately.
+    const STEP_MS = 250;
+    const EXACT = {
+      motionRate: 1,
+      decelerationDrop: 0.5,
+      decelerationHoldMs: 250,
+      minSignMs: 1000,
+      minMs: 500,
+      minFrames: 3,
+      maxMs: 100_000,
+    };
+
+    function rigidHand(x: number) {
+      const points = Array.from({ length: 21 }, () => ({ x, y: 0, z: 0 }));
+      points[HandPoint.pinkyMcp] = { x: x + 0.5, y: 0, z: 0 };
+      return createHandLandmarks('right', points);
+    }
+
+    /** Frame `i` is `rates[i]` palm widths per second further along than frame `i - 1`. */
+    function atRates(rates: readonly number[]) {
+      let x = 0;
+      return rates.map((rate, i) => {
+        x += rate / 8;
+        return { timestampMs: i * STEP_MS, hands: [rigidHand(x)] };
+      });
+    }
+
+    /** The index of the frame whose arrival closed a window, or null if none did. */
+    function closedAt(options: Partial<typeof EXACT>, rates: readonly number[]): number | null {
+      const segmenter = new SignSegmenter({ ...EXACT, ...options });
+      const index = atRates(rates).findIndex((frame) => segmenter.push(frame));
+      return index === -1 ? null : index;
+    }
+
+    it('counts only movement strictly faster than motionRate as signing', () => {
+      const exactly = new SignSegmenter(EXACT);
+      for (const frame of atRates([0, 1, 1, 1])) exactly.push(frame);
+      const faster = new SignSegmenter(EXACT);
+      for (const frame of atRates([0, 1.125])) faster.push(frame);
+
+      expect(exactly.isActive).toBe(false);
+      expect(faster.isActive).toBe(true);
+    });
+
+    it('reads two frames with the same timestamp as no movement rather than infinite speed', () => {
+      const segmenter = new SignSegmenter(EXACT);
+      segmenter.push({ timestampMs: 0, hands: [rigidHand(0)] });
+      segmenter.push({ timestampMs: 0, hands: [rigidHand(5)] });
+
+      expect(segmenter.isActive).toBe(false);
+    });
+
+    it('keeps only the last minMs of an idle stretch, so the next sign is not truncated', () => {
+      const segmenter = new SignSegmenter(EXACT);
+      for (const frame of atRates(Array(8).fill(0))) segmenter.push(frame);
+
+      expect(segmenter.pendingFrames).toBe(3);
+    });
+
+    it('forgets an idle stretch when the hand leaves, without calling it a discarded sign', () => {
+      const segmenter = new SignSegmenter(EXACT);
+      for (const frame of atRates([0, 0, 0])) segmenter.push(frame);
+      segmenter.push({ timestampMs: 750, hands: [] });
+
+      expect(segmenter.pendingFrames).toBe(0);
+      expect(segmenter.discardedShortWindows).toBe(0);
+    });
+
+    it.each([
+      ['at the second it is believed', { minSignMs: 1000 }, [0, 2, 2, 2, 0.5], 4],
+      ['not a frame sooner', { minSignMs: 1000 }, [0, 2, 2, 0.5, 0.5], 4],
+      ['not when it only slows to the drop line', {}, [0, 2, 2, 2, 1, 1, 1], null],
+      [
+        'only once it has lasted decelerationHoldMs',
+        { decelerationHoldMs: 500 },
+        [0, 2, 2, 2, 0.5, 0.5],
+        5,
+      ],
+      ['never later than maxMs, nor sooner', { maxMs: 1000 }, [0, 2, 2, 2, 2, 2], 4],
+      [
+        'not when a fast frame interrupts it',
+        { decelerationHoldMs: 500 },
+        [0, 2, 2, 2, 0.5, 2, 0.5],
+        null,
+      ],
+    ])('closes a window: %s', (_name, options, rates, expected) => {
+      expect(closedAt(options, rates)).toBe(expected);
+    });
+
+    describe('when the hand leaves mid-sign', () => {
+      const signing = atRates([0, 2, 2, 2]);
+
+      it.each([
+        ['spanning exactly minMs, with exactly minFrames', { minMs: 750, minFrames: 4 }, true],
+        ['shorter than minMs', { minMs: 751, minFrames: 4 }, false],
+        ['sampled less than minFrames', { minMs: 750, minFrames: 5 }, false],
+      ])('keeps a window %s: %s', (_name, options, kept) => {
+        const segmenter = new SignSegmenter({ ...EXACT, ...options });
+        for (const frame of signing) segmenter.push(frame);
+        const window = segmenter.push({ timestampMs: 1000, hands: [] });
+
+        expect(window !== null).toBe(kept);
+        expect(segmenter.discardedShortWindows).toBe(kept ? 0 : 1);
+        expect(segmenter.isActive).toBe(false);
+        expect(segmenter.pendingFrames).toBe(0);
+      });
+    });
   });
 });

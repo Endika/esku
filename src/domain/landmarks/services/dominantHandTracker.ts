@@ -46,7 +46,7 @@ export class DominantHandTracker {
     }
     this.#previous = wrists;
 
-    if (frame.hands.length <= 1) return frame.hands[0] ?? null;
+    if (frame.hands.length === 0) return null;
 
     // Before any motion has been seen the scores are all zero and this would pick arbitrarily,
     // so fall back to the stateless rule for as long as that is true.

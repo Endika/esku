@@ -8,10 +8,10 @@ describe('FrameCostMeter', () => {
 
   it('reports the median of each model, not the mean', () => {
     const meter = new FrameCostMeter();
-    meter.record(10, 5, 2);
     meter.record(12, 6, 3);
     // One frame landing on a garbage collection must not move the reading
     meter.record(400, 200, 100);
+    meter.record(10, 5, 2);
 
     expect(meter.read()).toEqual({
       handsMs: 12,

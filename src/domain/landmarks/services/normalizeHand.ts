@@ -18,10 +18,10 @@ import { palmWidth } from './handShape';
 export function normalizeHand(hand: HandLandmarks): readonly Landmark[] {
   const wrist = pointAt(hand, HandPoint.wrist);
   const scale = palmWidth(hand);
-  const mirror = hand.handedness === 'left' ? -1 : 1;
+  const mirrored = hand.handedness === 'left';
 
   return hand.points.map((point) => ({
-    x: ((point.x - wrist.x) / scale) * mirror,
+    x: mirrored ? -(point.x - wrist.x) / scale : (point.x - wrist.x) / scale,
     y: (point.y - wrist.y) / scale,
     z: (point.z - wrist.z) / scale,
   }));

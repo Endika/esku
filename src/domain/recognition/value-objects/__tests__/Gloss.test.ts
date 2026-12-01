@@ -9,6 +9,14 @@ describe('conceptIdOf', () => {
     expect(concepts).toEqual(new Set(['AZUCAR']));
   });
 
+  it.each([
+    ['trims what the markers leave behind', 'AZUCAR (2M)', 'AZUCAR'],
+    ['strips a multi-digit variant number', 'AZUCAR12', 'AZUCAR'],
+    ['keeps digits that are not a trailing variant number', 'A1B', 'A1B'],
+  ])('%s', (_name, label, concept) => {
+    expect(conceptIdOf(label)).toBe(concept);
+  });
+
   it('keeps genuinely different concepts apart', () => {
     expect(conceptIdOf('ESPALDA')).not.toBe(conceptIdOf('ESTOMAGO'));
   });
@@ -25,6 +33,11 @@ describe('createGloss', () => {
 
   it('renders a hyphenated multiword gloss as separate words', () => {
     expect(createGloss('DOLOR-DE-CABEZA').text).toBe('dolor de cabeza');
+  });
+
+  it('collapses stray separators into single spaces', () => {
+    expect(createGloss('DOLOR--CABEZA').text).toBe('dolor cabeza');
+    expect(createGloss('-CASA').text).toBe('casa');
   });
 
   it('leaves sentence casing to the transcript', () => {
