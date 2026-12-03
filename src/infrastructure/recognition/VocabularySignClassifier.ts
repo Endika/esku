@@ -42,7 +42,7 @@ const MIN_CONFIDENCE = 0.3;
 /** How the abstention reads in the diagnostics panel; `__nada__` is not for human eyes. */
 const ABSTENTION_TEXT = 'sin signo';
 
-export interface VocabularyManifest {
+interface VocabularyManifest {
   readonly concepts: string[];
   /**
    * The class that means "nobody is signing right now", declared by the trainer so this file
