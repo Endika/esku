@@ -3,62 +3,19 @@ name: CI
 on:
   pull_request:
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
-    # Pinned by branch protection as a required status check; renaming this string silently
-    # stops that check from ever reporting and blocks every merge. Change both together.
-    name: Lint, typecheck, test, build
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: Format check (Biome)
-        run: npm run format:check
-
-      - name: Lint (Biome)
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run type:check
-
-      - name: Test
-        run: npm run test:run
-
-      - name: Mutation targets
-        if: github.event_name == 'pull_request'
-        id: targets
-        env:
-          BASE: origin/${{ github.base_ref }}
-        run: echo "files=$(scripts/mutation-targets.sh "$BASE")" >> "$GITHUB_OUTPUT"
-
-      - name: Mutation test the changed logic
-        if: github.event_name == 'pull_request' && steps.targets.outputs.files != ''
-        timeout-minutes: 90
-        env:
-          FILES: ${{ steps.targets.outputs.files }}
-        run: |
-          npm i --no-save @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1
-          npx stryker run --mutate "$FILES"
-
-      - name: Build
-        run: npm run build
+  ci:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: Endika/.github/.github/workflows/web-ci.yml@v1
 
   # `tools/train` is offline tooling and never runs in CI, which is how a 287-class model got
   # shipped against a 238-class manifest: the bench scored 0.000 in silence and every check
@@ -78,27 +35,3 @@ jobs:
 
       - name: Manifest, weights and parity fixture
         run: python tools/train/check_manifest.py
-
-  commits:
-    name: Conventional commits
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: Lint PR commit messages
-        run: >-
-          npx commitlint
-          --from ${{ github.event.pull_request.base.sha }}
-          --to ${{ github.event.pull_request.head.sha }}
-          --verbose
