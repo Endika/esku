@@ -16,7 +16,7 @@ import type { RawScore, SignatureProfile } from '../value-objects/RecognitionDia
  * has visibly ended. Routing on this is the difference between spelling a letter as you hold
  * it and waiting for a sign to finish.
  */
-export type Granularity = 'frame' | 'window';
+type Granularity = 'frame' | 'window';
 
 export interface ISignClassifier {
   readonly id: string;

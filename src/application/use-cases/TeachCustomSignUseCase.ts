@@ -8,7 +8,7 @@ import {
 import type { ICustomSignRepository } from '@domain/recognition/repositories/ICustomSignRepository';
 import { windowSignature } from '@domain/recognition/services/windowSignature';
 
-export class EmptySignTextError extends Error {
+class EmptySignTextError extends Error {
   constructor() {
     // Stryker disable next-line StringLiteral: wording
     super('A taught sign needs a word to write when it is recognised');
