@@ -16,8 +16,6 @@ jobs:
       contents: read
       pull-requests: write
     uses: Endika/.github/.github/workflows/web-ci.yml@v1
-    with:
-      commitlint: true
 
   # `tools/train` is offline tooling and never runs in CI, which is how a 287-class model got
   # shipped against a 238-class manifest: the bench scored 0.000 in silence and every check
