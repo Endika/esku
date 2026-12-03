@@ -77,6 +77,18 @@ export default defineConfig(({ command }) => ({
     }),
   ],
   test: {
+    coverage: {
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['**/*.d.ts'],
+      reporter: ['text'],
+      thresholds: {
+        autoUpdate: (value: number) => Math.floor(value),
+        lines: 79,
+        branches: 69,
+        functions: 85,
+        statements: 80,
+      },
+    },
     globals: true,
     environment: 'jsdom',
     include: ['tests/**/*.test.ts'],
