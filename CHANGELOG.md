@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.11](https://github.com/Endika/esku/compare/v1.19.10...v1.19.11) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump ws in the browser harness to clear its advisories ([d455957](https://github.com/Endika/esku/commit/d455957beaa6a930885f217a89cfb6c742db44b6))
+
 ## [1.19.10](https://github.com/Endika/esku/compare/v1.19.9...v1.19.10) (2026-12-31)
 
 
