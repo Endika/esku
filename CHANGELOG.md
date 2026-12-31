@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.10](https://github.com/Endika/esku/compare/v1.19.9...v1.19.10) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump dev dependencies to clear security advisories ([7bf68a6](https://github.com/Endika/esku/commit/7bf68a6fb86269543d31c9093e76dd61c1d7ae40))
+
 ## [1.19.9](https://github.com/Endika/esku/compare/v1.19.8...v1.19.9) (2026-12-01)
 
 
